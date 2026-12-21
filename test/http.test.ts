@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { describe, it } from "node:test";
+import { createApp } from "../src/app.js";
+import { createStore } from "../src/store.js";
+import { listen } from "./helpers.js";
+
+function sign(secret: string, body: string) {
+  return createHmac("sha256", secret).update(body).digest("base64");
+}
+
+describe("http app", () => {
+  it("verifies the LINE signature and does not quote sample rooms on the live webhook", async () => {
+    const calls: { url: string; body: string }[] = [];
+    const app = createApp({
+      env: { LINE_CHANNEL_SECRET: "test-secret", LINE_CHANNEL_ACCESS_TOKEN: "test-token" },
+      store: createStore(null),
+      dataFile: null,
+      fetchImpl: async (input, init) => {
+        calls.push({ url: String(input), body: String(init?.body || "") });
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const { server, base } = await listen(app);
+    try {
+      const health = await fetch(`${base}/api/health`);
+      assert.equal(health.status, 200);
+      const missing = await fetch(`${base}/api/webhook/line`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(missing.status, 401);
+
+      const payload = JSON.stringify({
+        events: [
+          {
+            type: "postback",
+            replyToken: "reply-1",
+            webhookEventId: "evt-1",
+            source: { type: "user", userId: "U-live" },
+            postback: { data: "action=lang&lang=en" },
+          },
+          {
+            type: "message",
+            replyToken: "reply-2",
+            webhookEventId: "evt-2",
+            source: { type: "user", userId: "U-live" },
+            message: { type: "text", id: "m-2", text: "Asoke 1BR 20k" },
+          },
+        ],
+      });
+      const ok = await fetch(`${base}/api/webhook/line`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-line-signature": sign("test-secret", payload) },
+        body: payload,
+      });
+      assert.equal(ok.status, 200);
+      const replies = calls.filter((call) => call.url.includes("/message/reply")).map((call) => call.body).join("\n");
+      assert.match(replies, /I'll reply in English/);
+      assert.match(replies, /live room list isn't connected/i);
+      assert.equal(replies.includes("Quintara"), false);
+      assert.equal(replies.includes("19,000"), false);
+      assert.equal(replies.includes("CANARY-OWNER"), false);
+
+      const tampered = await fetch(`${base}/api/webhook/line`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-line-signature": sign("test-secret", payload) },
+        body: payload.replace("Asoke", "Thong Lo"),
+      });
+      assert.equal(tampered.status, 401);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("renders the desk and protects it when an admin token is set", async () => {
+    const open = createApp({ env: {}, store: createStore(null), dataFile: null });
+    const openServer = await listen(open);
+    try {
+      const page = await fetch(`${openServer.base}/`);
+      const html = (await page.text()).toLowerCase();
+      assert.match(html, /bangkok rent now/);
+      assert.match(html, /\/api\/webhook\/line/);
+      assert.match(html, /ai auto-reply/);
+      assert.match(html, /find a room/);
+      assert.match(html, /book a viewing/);
+      const css = (await (await fetch(`${openServer.base}/app.css`)).text()).toLowerCase();
+      assert.match(css, /#f6f0e6/);
+      assert.match(css, /#5c3b2e/);
+      assert.match(css, /#c4a15a/);
+      const status = await (await fetch(`${openServer.base}/api/admin/status`)).json();
+      assert.equal(status.connections.sheet.source, "sample");
+      assert.equal(status.aiAutoReply, false);
+      assert.equal(JSON.stringify(status).includes("test-secret"), false);
+
+      const sim = await fetch(`${openServer.base}/api/admin/simulate`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ userId: "sim-desk", postback: "action=lang&lang=en" }),
+      });
+      const chosen = await sim.json();
+      assert.match(JSON.stringify(chosen.messages), /English/);
+      const search = await fetch(`${openServer.base}/api/admin/simulate`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ userId: "sim-desk", text: "Asoke 1BR 30k" }),
+      });
+      const found = await search.json();
+      const customer = JSON.stringify({ messages: found.messages, lineMessages: found.lineMessages });
+      assert.match(customer, /Life One|Quintara/);
+      assert.equal(customer.includes("CANARY-OWNER"), false);
+      assert.equal(customer.includes("099-000-0000"), false);
+      assert.equal(customer.includes("12/345"), false);
+      assert.equal(found.demo, true);
+    } finally {
+      await new Promise((resolve) => openServer.server.close(resolve));
+    }
+
+    const locked = createApp({
+      env: { ADMIN_TOKEN: "desk-token", LINE_CHANNEL_SECRET: "super-secret-value" },
+      store: createStore(null),
+      dataFile: null,
+    });
+    const lockedServer = await listen(locked);
+    try {
+      const denied = await fetch(`${lockedServer.base}/api/admin/status`);
+      assert.equal(denied.status, 401);
+      const health = await fetch(`${lockedServer.base}/api/health`);
+      assert.equal(health.status, 200);
+      const badLogin = await fetch(`${lockedServer.base}/api/admin/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "nope" }),
+      });
+      assert.equal(badLogin.status, 401);
+      const login = await fetch(`${lockedServer.base}/api/admin/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "desk-token" }),
+      });
+      assert.equal(login.status, 200);
+      const cookie = login.headers.get("set-cookie") || "";
+      const status = await fetch(`${lockedServer.base}/api/admin/status`, { headers: { cookie } });
+      assert.equal(status.status, 200);
+      const body = await status.text();
+      assert.equal(body.includes("super-secret-value"), false);
+      assert.equal(body.includes("desk-token"), false);
+    } finally {
+      await new Promise((resolve) => lockedServer.server.close(resolve));
+    }
+  });
+});

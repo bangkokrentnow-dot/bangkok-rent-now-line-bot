@@ -1,0 +1,99 @@
+import type { Lang, TenantGroup } from "./types.js";
+import { parsePrice } from "./listings/search.js";
+
+export type TenantOp =
+  | { op: "room"; condo: string; unit: string }
+  | { op: "rent"; key: "amount" | "due" | "pay" | "start" | "end" | "name" | "lang"; value: string }
+  | { op: "rent_show" }
+  | { op: "bank"; value: string }
+  | { op: "bank_clear" }
+  | { op: "qr" }
+  | { op: "qr_clear" }
+  | { op: "tenant"; names: string[] }
+  | { op: "owner"; names: string[] }
+  | { op: "slip"; verdict: "paid" | "not_slip" };
+
+const RENT_KEYS = ["amount", "due", "pay", "start", "end", "name", "lang"] as const;
+
+export function parseTenantCommand(text: string): TenantOp | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const slip = trimmed.match(/^(?:✅|✔|✓)?\s*paid$/i) || trimmed.match(/^paid\s*(?:✅|✔|✓)$/i);
+  if (slip || trimmed === "✅ Paid") return { op: "slip", verdict: "paid" };
+  if (/not a slip/i.test(trimmed) && trimmed.length < 40) return { op: "slip", verdict: "not_slip" };
+
+  const room = trimmed.match(/^#room(?:\s+(.+))?$/i);
+  if (room) {
+    const rest = (room[1] || "").trim();
+    if (!rest) return { op: "rent_show" };
+    const parts = rest.split(/\s+/);
+    const unit = parts.length > 1 ? parts[parts.length - 1] : "";
+    const condo = parts.length > 1 ? parts.slice(0, -1).join(" ") : rest;
+    if (!/\d/.test(unit) && parts.length > 1) {
+      return { op: "room", condo: rest, unit: "" };
+    }
+    return { op: "room", condo, unit };
+  }
+
+  if (/^#rent$/i.test(trimmed)) return { op: "rent_show" };
+  const rent = trimmed.match(/^#rent\s+(amount|due|pay|start|end|name|lang)\s+(.+)$/i);
+  if (rent) {
+    const key = rent[1].toLowerCase() as (typeof RENT_KEYS)[number];
+    return { op: "rent", key, value: rent[2].trim() };
+  }
+
+  if (/^#bank\s+clear$/i.test(trimmed)) return { op: "bank_clear" };
+  const bank = trimmed.match(/^#bank\s+(.+)$/i);
+  if (bank) return { op: "bank", value: bank[1].trim() };
+
+  if (/^#qr\s+clear$/i.test(trimmed)) return { op: "qr_clear" };
+  if (/^#qr$/i.test(trimmed)) return { op: "qr" };
+
+  const tenant = trimmed.match(/^#tenant(?:\s+(.+))?$/i);
+  if (tenant) return { op: "tenant", names: mentions(tenant[1] || "") };
+  const owner = trimmed.match(/^#owner(?:\s+(.+))?$/i);
+  if (owner) return { op: "owner", names: mentions(owner[1] || "") };
+  return null;
+}
+
+function mentions(text: string): string[] {
+  const found = [...text.matchAll(/@([^\s@]+)/g)].map((match) => `@${match[1]}`);
+  if (found.length) return found;
+  const plain = text.trim();
+  return plain ? [plain.startsWith("@") ? plain : `@${plain}`] : [];
+}
+
+export function langFromRent(value: string): Lang | null {
+  const s = value.trim().toLowerCase();
+  if (["en", "english"].includes(s)) return "en";
+  if (["th", "thai", "ไทย"].includes(s)) return "th";
+  if (["my", "mm", "burmese", "myanmar", "မြန်မာ"].includes(s)) return "my";
+  return null;
+}
+
+export function rentSummary(group: TenantGroup): string {
+  const lines = [
+    group.condo ? `Room: ${group.condo}${group.unit ? ` ${group.unit}` : ""}` : "",
+    group.rent.amount ? `Amount: ${group.rent.amount}` : "",
+    group.rent.due ? `Due: ${group.rent.due}` : "",
+    group.rent.pay ? `Pay: ${group.rent.pay}` : "",
+    group.rent.start ? `Start: ${group.rent.start}` : "",
+    group.rent.end ? `End: ${group.rent.end}` : "",
+    group.rent.name ? `Name: ${group.rent.name}` : "",
+    group.rent.lang ? `Lang: ${group.rent.lang}` : "",
+    group.bank ? `Bank: ${group.bank}` : "",
+    group.qrImageId ? "QR: saved" : "",
+    group.tenants.length ? `Tenants: ${group.tenants.join(", ")}` : "",
+    group.owners.length ? `Owners: ${group.owners.join(", ")}` : "",
+  ].filter(Boolean);
+  return lines.join("\n") || "Nothing saved yet.";
+}
+
+export function normalizeRentValue(key: string, value: string): string {
+  if (key === "amount") {
+    const price = parsePrice(value);
+    return price == null ? value : String(price);
+  }
+  if (key === "lang") return langFromRent(value) || value;
+  return value;
+}

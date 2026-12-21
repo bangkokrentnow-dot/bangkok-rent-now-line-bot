@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Bangkok Rent Now · LINE desk</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,680&family=Noto+Sans+Myanmar:wght@400;600&family=Noto+Sans+Thai:wght@400;600&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/app.css" />
+  <link rel="icon" href="/assets/card-hero.png" />
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card">
+      <p class="eyebrow">Bangkok Rent Now</p>
+      <h1>Desk lock</h1>
+      <p>Enter the admin token to open requests, rooms, and the chat simulator.</p>
+      <label for="token">Admin token</label>
+      <input id="token" name="token" type="password" autocomplete="current-password" required />
+      <button type="submit">Unlock</button>
+      <p id="login-error" class="error" hidden>That token did not match.</p>
+    </form>
+  </div>
+
+  <header class="top">
+    <div>
+      <p class="eyebrow">Condo desk · ဂျင်ဂျင်</p>
+      <h1>Bangkok Rent Now</h1>
+      <p class="lede">LINE replies, viewing requests, and the room list. Built for a phone.</p>
+    </div>
+    <div id="mode-pill" class="pill">Checking…</div>
+  </header>
+
+  <nav class="tabs" aria-label="Desk sections">
+    <button type="button" class="tab active" data-tab="setup">Setup</button>
+    <button type="button" class="tab" data-tab="simulator">Live chat</button>
+    <button type="button" class="tab" data-tab="alerts">Requests</button>
+    <button type="button" class="tab" data-tab="rooms">Rooms</button>
+  </nav>
+
+  <main>
+    <section id="setup" class="panel active">
+      <article class="card webhook-card">
+        <p class="eyebrow">LINE webhook</p>
+        <h2>Paste this URL into LINE Developers</h2>
+        <div class="copy-row">
+          <code id="webhook-url">/api/webhook/line</code>
+          <button type="button" id="copy-webhook">Copy</button>
+        </div>
+        <p id="copy-note" class="fine" aria-live="polite"></p>
+      </article>
+
+      <div class="status-grid" id="status-grid"></div>
+
+      <article class="card">
+        <div class="row-between">
+          <div>
+            <h2>AI Auto-Reply</h2>
+            <p id="ai-note" class="fine">Free-text questions stay in the customer's language and only use posted rooms.</p>
+          </div>
+          <button type="button" id="ai-toggle" class="switch" role="switch" aria-checked="false">
+            <span></span>
+          </button>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>Connect the LINE Official Account</h2>
+        <ol class="steps">
+          <li>Open LINE Developers Console and the Messaging API channel for Bangkok Rent Now.</li>
+          <li>Copy the channel secret into <strong>LINE_CHANNEL_SECRET</strong> and a long-lived token into <strong>LINE_CHANNEL_ACCESS_TOKEN</strong>.</li>
+          <li>Set the webhook URL to the address above. Turn <strong>Use webhook</strong> on, then tap Verify.</li>
+          <li>In LINE Official Account Manager, turn off the default auto-reply so customers are not answered twice.</li>
+          <li>Come back here and tap <strong>Install rich menu</strong>. The six buttons are Find a Room, Book a Viewing, Contact Agent, TM30, Repairs, and Lease &amp; Move-out.</li>
+          <li>Optional: <strong>GOOGLE_SHEETS_API_KEY</strong> or <strong>GOOGLE_SERVICE_ACCOUNT_JSON</strong> for the live sheet. Add a <strong>Posted Date</strong> column (YYYY-MM-DD). Without a date, a row stays off the customer list.</li>
+          <li>Optional: <strong>OPENAI_API_KEY</strong> or <strong>XAI_API_KEY</strong> for AI answers, and <strong>TELEGRAM_BOT_TOKEN</strong> plus <strong>TELEGRAM_CHAT_ID</strong> for @BRNCustomerAlertsBot.</li>
+          <li>Set <strong>ADMIN_TOKEN</strong> before sharing this desk. The webhook stays public so LINE can reach it. The desk does not.</li>
+        </ol>
+        <div class="actions">
+          <button type="button" id="install-menu" class="gold">Install rich menu</button>
+          <button type="button" id="register-telegram" class="ghost">Register Telegram webhook</button>
+          <button type="button" id="refresh-sheet" class="ghost">Refresh sheet</button>
+        </div>
+        <p id="setup-note" class="fine" aria-live="polite"></p>
+      </article>
+    </section>
+
+    <section id="simulator" class="panel">
+      <div class="sim-layout">
+        <div class="phone">
+          <div class="phone-bar">
+            <div>
+              <strong>Bangkok Rent Now</strong>
+              <p id="sim-meta">New customer</p>
+            </div>
+            <button type="button" id="sim-reset" class="ghost tiny">New chat</button>
+          </div>
+          <div id="thread" class="thread" aria-live="polite"></div>
+          <div id="quick" class="quick"></div>
+          <form id="composer" class="composer">
+            <input id="composer-text" name="text" placeholder="Try Asoke 1BR 20k" autocomplete="off" />
+            <button type="button" id="send-photo" class="ghost" title="Send a photo">Photo</button>
+            <button type="submit">Send</button>
+          </form>
+        </div>
+        <aside class="card sim-tools">
+          <h2>Try the six buttons</h2>
+          <div class="flow-grid">
+            <button type="button" data-postback="action=find">Find a Room</button>
+            <button type="button" data-postback="action=viewing">Book a Viewing</button>
+            <button type="button" data-postback="action=contact">Contact Agent</button>
+            <button type="button" data-postback="action=tm30">TM30</button>
+            <button type="button" data-postback="action=repairs">Repairs</button>
+            <button type="button" data-postback="action=lease">Lease &amp; Move-out</button>
+          </div>
+          <h3>Language</h3>
+          <div class="lang-row">
+            <button type="button" data-postback="action=lang&lang=my">🇲🇲 မြန်မာ</button>
+            <button type="button" data-postback="action=lang&lang=en">🇬🇧 English</button>
+            <button type="button" data-postback="action=lang&lang=th">🇹🇭 ไทย</button>
+          </div>
+          <label for="sim-rel">Customer type</label>
+          <select id="sim-rel">
+            <option value="new">New client</option>
+            <option value="existing">Existing client</option>
+            <option value="tenant">Tenant</option>
+          </select>
+          <button type="button" id="sim-pause" class="ghost">Pause 12h</button>
+          <p class="fine">Sample rooms stay in this simulator until the Google Sheet is connected. The live LINE webhook will not quote them.</p>
+          <div id="team-preview"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="alerts" class="panel">
+      <div class="filters" id="alert-filters">
+        <button type="button" class="chip active" data-filter="all">All</button>
+        <button type="button" class="chip" data-filter="VIEWING REQUEST">Viewings</button>
+        <button type="button" class="chip" data-filter="ROOM REQUEST">Room requests</button>
+        <button type="button" class="chip" data-filter="TM30">TM30</button>
+        <button type="button" class="chip" data-filter="REPAIRS">Repairs</button>
+        <button type="button" class="chip" data-filter="LEASE">Lease</button>
+        <button type="button" class="chip" data-filter="MOVE-OUT">Move-out</button>
+      </div>
+      <p id="alert-note" class="fine" aria-live="polite"></p>
+      <div id="alert-list" class="stack"></div>
+      <h2 class="section-title">Customer pause</h2>
+      <div id="customer-list" class="stack"></div>
+    </section>
+
+    <section id="rooms" class="panel">
+      <article class="card" id="rooms-banner"></article>
+      <div id="room-list" class="stack"></div>
+      <h2 class="section-title">Tenant groups</h2>
+      <div id="group-list" class="stack"></div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

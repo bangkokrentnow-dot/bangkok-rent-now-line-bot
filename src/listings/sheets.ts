@@ -1,0 +1,254 @@
+import crypto from "node:crypto";
+import { buildSampleListings } from "./sample.js";
+import { parsePrice } from "./search.js";
+import type { AppEnv, Inventory, Listing } from "../types.js";
+import { DEFAULT_SHEET_ID, DEFAULT_SHEET_TAB } from "../types.js";
+
+type FetchLike = typeof fetch;
+
+type ServiceAccount = {
+  client_email: string;
+  private_key: string;
+  token_uri?: string;
+};
+
+const HEADER_ALIASES: Record<string, keyof Listing | "posted"> = {
+  code: "code",
+  "condo name": "condoName",
+  condo: "condoName",
+  price: "price",
+  station: "station",
+  lo: "layout",
+  layout: "layout",
+  "room type": "layout",
+  sqm: "sqm",
+  "owner/agent": "ownerAgent",
+  owner: "ownerAgent",
+  agent: "ownerAgent",
+  status: "status",
+  "my post link": "myPostLink",
+  "post link": "myPostLink",
+  "original link": "originalLink",
+  contact: "contact",
+  remark: "remark",
+  remarks: "remark",
+  video: "video",
+  "source key": "sourceKey",
+  "rented date": "rentedDate",
+  photo: "photoUrl",
+  image: "photoUrl",
+  picture: "photoUrl",
+  "room photo": "photoUrl",
+  "posted date": "posted",
+  "post date": "posted",
+  "date posted": "posted",
+  posted: "posted",
+  "facebook date": "posted",
+};
+
+function b64url(input: Buffer | string): string {
+  const buf = typeof input === "string" ? Buffer.from(input) : input;
+  return buf.toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+let tokenCache: { key: string; token: string; exp: number } | null = null;
+
+async function serviceAccountToken(account: ServiceAccount, fetchImpl: FetchLike): Promise<string> {
+  const cacheKey = account.client_email;
+  const now = Math.floor(Date.now() / 1000);
+  if (tokenCache && tokenCache.key === cacheKey && tokenCache.exp > now + 60) return tokenCache.token;
+  const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claim = b64url(
+    JSON.stringify({
+      iss: account.client_email,
+      scope: "https://www.googleapis.com/auth/spreadsheets.readonly",
+      aud: account.token_uri || "https://oauth2.googleapis.com/token",
+      iat: now,
+      exp: now + 3600,
+    }),
+  );
+  const data = `${header}.${claim}`;
+  const signature = crypto.createSign("RSA-SHA256").update(data).sign(account.private_key);
+  const jwt = `${data}.${b64url(signature)}`;
+  const response = await fetchImpl(account.token_uri || "https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: jwt,
+    }),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Google auth failed (${response.status}): ${detail.slice(0, 180)}`);
+  }
+  const json = (await response.json()) as { access_token?: string };
+  if (!json.access_token) throw new Error("Google auth did not return an access token");
+  tokenCache = { key: cacheKey, token: json.access_token, exp: now + 3300 };
+  return json.access_token;
+}
+
+function cell(value: unknown): string {
+  if (value == null) return "";
+  return String(value).trim();
+}
+
+function headerIndex(headers: string[]): Map<keyof Listing | "posted", number> {
+  const map = new Map<keyof Listing | "posted", number>();
+  headers.forEach((header, index) => {
+    const key = HEADER_ALIASES[header.trim().toLowerCase().replace(/\s+/g, " ")];
+    if (key && !map.has(key)) map.set(key, index);
+  });
+  return map;
+}
+
+function parsePosted(raw: string, sourceKey: string): string | null {
+  const candidates = [raw.trim(), sourceKey.trim()];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (/^\d{4}-\d{2}-\d{2}/.test(candidate)) {
+      const stamp = Date.parse(candidate.length <= 10 ? `${candidate}T00:00:00.000Z` : candidate);
+      if (!Number.isNaN(stamp)) return new Date(stamp).toISOString();
+    }
+    const stamp = Date.parse(candidate);
+    if (!Number.isNaN(stamp) && /[a-z]/i.test(candidate) && /\d/.test(candidate)) {
+      return new Date(stamp).toISOString();
+    }
+  }
+  return null;
+}
+
+export function parseSheetValues(values: unknown[][]): Listing[] {
+  if (!values.length) return [];
+  let headerRow = 0;
+  for (let i = 0; i < Math.min(values.length, 5); i += 1) {
+    const joined = values[i].map((item) => cell(item).toLowerCase()).join(" | ");
+    if (joined.includes("condo") && joined.includes("price")) {
+      headerRow = i;
+      break;
+    }
+  }
+  const headers = values[headerRow].map((item) => cell(item));
+  const cols = headerIndex(headers);
+  const listings: Listing[] = [];
+  for (const row of values.slice(headerRow + 1)) {
+    const read = (key: keyof Listing | "posted"): string => {
+      const index = cols.get(key);
+      if (index == null) return "";
+      return cell(row[index]);
+    };
+    const code = read("code");
+    const condoName = read("condoName");
+    if (!code && !condoName) continue;
+    const sourceKey = read("sourceKey");
+    listings.push({
+      code: code || sourceKey || condoName,
+      condoName,
+      price: parsePrice(read("price")),
+      station: read("station"),
+      layout: read("layout"),
+      sqm: read("sqm"),
+      ownerAgent: read("ownerAgent"),
+      status: read("status"),
+      myPostLink: read("myPostLink"),
+      originalLink: read("originalLink"),
+      contact: read("contact"),
+      remark: read("remark"),
+      video: read("video"),
+      photoUrl: read("photoUrl"),
+      sourceKey,
+      rentedDate: read("rentedDate"),
+      postedAt: parsePosted(read("posted"), sourceKey),
+    });
+  }
+  return listings;
+}
+
+export function sheetConfigured(env: AppEnv): boolean {
+  return Boolean(env.GOOGLE_SHEETS_API_KEY || env.GOOGLE_SERVICE_ACCOUNT_JSON);
+}
+
+async function fetchValues(env: AppEnv, fetchImpl: FetchLike): Promise<unknown[][]> {
+  const id = env.GOOGLE_SHEET_ID || DEFAULT_SHEET_ID;
+  const tab = env.GOOGLE_SHEET_TAB || DEFAULT_SHEET_TAB;
+  const range = encodeURIComponent(tab);
+  let url = `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`;
+  const headers: Record<string, string> = {};
+  if (env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    const account = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON) as ServiceAccount;
+    if (!account.client_email || !account.private_key) {
+      throw new Error("GOOGLE_SERVICE_ACCOUNT_JSON is missing client_email or private_key");
+    }
+    const token = await serviceAccountToken(account, fetchImpl);
+    headers.authorization = `Bearer ${token}`;
+  } else if (env.GOOGLE_SHEETS_API_KEY) {
+    url += `?key=${encodeURIComponent(env.GOOGLE_SHEETS_API_KEY)}`;
+  } else {
+    throw new Error("Google Sheet credentials are not configured");
+  }
+  const response = await fetchImpl(url, { headers });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Google Sheet request failed (${response.status}): ${detail.slice(0, 180)}`);
+  }
+  const json = (await response.json()) as { values?: unknown[][] };
+  return json.values || [];
+}
+
+export class ListingsService {
+  private cache: { at: number; rooms: Listing[]; error?: string } | null = null;
+
+  constructor(
+    private readonly env: AppEnv,
+    private readonly fetchImpl: FetchLike,
+    private readonly clock: () => Date,
+  ) {}
+
+  configured(): boolean {
+    return sheetConfigured(this.env);
+  }
+
+  async get(force = false): Promise<Inventory> {
+    if (!this.configured()) {
+      return {
+        rooms: buildSampleListings(this.clock()),
+        source: "sample",
+        configured: false,
+      };
+    }
+    const fresh = this.cache && !force && this.clock().getTime() - this.cache.at < 60_000;
+    if (fresh && this.cache) {
+      return {
+        rooms: this.cache.rooms,
+        source: "google_sheet",
+        configured: true,
+        error: this.cache.error,
+      };
+    }
+    try {
+      const rooms = parseSheetValues(await fetchValues(this.env, this.fetchImpl));
+      this.cache = { at: this.clock().getTime(), rooms };
+      return { rooms, source: "google_sheet", configured: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Sheet request failed";
+      if (this.cache?.rooms.length) {
+        this.cache = { ...this.cache, error: message };
+        return {
+          rooms: this.cache.rooms,
+          source: "google_sheet",
+          configured: true,
+          error: message,
+        };
+      }
+      this.cache = { at: this.clock().getTime(), rooms: [], error: message };
+      return { rooms: [], source: "google_sheet", configured: true, error: message };
+    }
+  }
+}
+
+export function forChannel(inventory: Inventory, channel: "line" | "sim", allowSampleOnLine: boolean): Inventory {
+  if (inventory.source === "sample" && channel === "line" && !allowSampleOnLine) {
+    return { ...inventory, rooms: [], blocked: "sample" };
+  }
+  return inventory;
+}
