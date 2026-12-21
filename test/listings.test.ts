@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildSampleListings } from "../src/listings/sample.js";
 import { customerVisible, parseSearch, searchRooms, toCard, visibilityOf } from "../src/listings/search.js";
-import { ListingsService, parseCsv, parseSheetValues, publicSheetCsvUrl } from "../src/listings/sheets.js";
+import {
+  ListingsService,
+  joinSearchIndex,
+  parseCsv,
+  parseSearchIndex,
+  parseSheetValues,
+  publicSheetCsvUrl,
+} from "../src/listings/sheets.js";
 import { buildRichMenu } from "../src/line.js";
 import type { Listing } from "../src/types.js";
 
@@ -30,22 +37,39 @@ function room(partial: Partial<Listing> & Pick<Listing, "code" | "price">): List
 }
 
 describe("listing rules", () => {
-  it("shows available posted rooms for 30 days, or 60 days above ฿30,000", () => {
-    const under = room({ code: "A", price: 30000, postedAt: new Date("2026-11-21T00:00:00.000Z").toISOString() });
-    const underOld = room({ code: "B", price: 30000, postedAt: new Date("2026-11-05T00:00:00.000Z").toISOString() });
-    const over = room({ code: "C", price: 30001, postedAt: new Date("2026-11-05T00:00:00.000Z").toISOString() });
-    const overOld = room({ code: "D", price: 45000, postedAt: new Date("2026-10-01T00:00:00.000Z").toISOString() });
+  it("shows only Available rooms posted within the last 14 days", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const fresh = room({ code: "A", price: 50000, postedAt: new Date(now.getTime() - 13 * day).toISOString() });
+    const stale = room({ code: "B", price: 50000, postedAt: new Date(now.getTime() - 15 * day).toISOString() });
+    const cheapStale = room({ code: "C", price: 15000, postedAt: new Date(now.getTime() - 15 * day).toISOString() });
     const noPost = room({ code: "E", price: 15000, myPostLink: "" });
     const rented = room({ code: "F", price: 9000, status: "Rented" });
     const undated = room({ code: "G", price: 15000, postedAt: null });
-    assert.equal(customerVisible(under, now), true);
-    assert.equal(customerVisible(underOld, now), false);
-    assert.equal(customerVisible(over, now), true);
-    assert.equal(customerVisible(overOld, now), false);
+    assert.equal(customerVisible(fresh, now), true);
+    assert.match(visibilityOf(fresh, now).reason, /13 days ago/);
+    assert.equal(customerVisible(stale, now), false);
+    assert.match(visibilityOf(stale, now).reason, /limit 14 days/);
+    assert.equal(customerVisible(cheapStale, now), false);
     assert.match(visibilityOf(noPost, now).reason, /Facebook/);
     assert.equal(customerVisible(rented, now), false);
-    assert.equal(customerVisible(undated, now), true);
-    assert.match(visibilityOf(undated, now).reason, /Available and posted/);
+    assert.equal(customerVisible(undated, now), false);
+    assert.match(visibilityOf(undated, now).reason, /No post date/);
+    const older = room({
+      code: "old",
+      price: 18000,
+      condoName: "Older On Nut",
+      station: "BTS On Nut",
+      postedAt: new Date(now.getTime() - 10 * day).toISOString(),
+    });
+    const newer = room({
+      code: "new",
+      price: 22000,
+      condoName: "Newer On Nut",
+      station: "BTS On Nut",
+      postedAt: new Date(now.getTime() - 1 * day).toISOString(),
+    });
+    const found = searchRooms([older, newer], { area: "On Nut", budget: 25000, roomType: "1br" }, now);
+    assert.deepEqual(found.shown.map((item) => item.code), ["new", "old"]);
   });
 
   it("parses a free-text search and the sheet headers", () => {
@@ -71,7 +95,8 @@ describe("listing rules", () => {
     assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-16000")!, now), false);
     assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-20001")!, now), false);
     assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-10000")!, now), false);
-    assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-13500")!, now), true);
+    assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-13500")!, now), false);
+    assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-55000")!, now), false);
   });
 
   it("reads a public CSV sheet with quoted commas and no posted date", async () => {
@@ -89,7 +114,7 @@ describe("listing rules", () => {
     assert.equal(parsed[0].price, 19000);
     assert.equal(parsed[0].postedAt, null);
     assert.equal(parsed[0].layout, "1BR, 1BA");
-    assert.equal(customerVisible(parsed[0], now), true);
+    assert.equal(customerVisible(parsed[0], now), false);
     const card = toCard(parsed[0]);
     assert.ok(card);
     const packed = JSON.stringify(card);
@@ -115,6 +140,92 @@ describe("listing rules", () => {
     assert.equal(inventory.rooms[0]?.condoName, "Quintara, Phume");
     assert.equal(calls[0], publicSheetCsvUrl({}));
     assert.match(calls[0], /\/d\/13rt8pCAiW5DKu9qVo6LmrffUn4e1XJDhsLqIr_TOfjA\/gviz\/tq\?tqx=out:csv&sheet=Sheet1/);
+    assert.equal(calls[1], publicSheetCsvUrl({}, "Search Index"));
+    assert.match(calls[1], /sheet=Search%20Index/);
+  });
+
+  it("joins Search Index for posted date, cover photo, and area search", () => {
+    const sheet = parseSheetValues([
+      ["Code", "Condo Name", "Price", "Station", "LO", "Status", "My Post Link"],
+      ["BKKN-1", "Quintara Phume", "19000", "", "1BR 1BA", "Available", ""],
+    ]);
+    const index = parseSearchIndex([
+      [
+        "Code",
+        "Condo",
+        "Area",
+        "Station",
+        "Price",
+        "Type",
+        "Layout",
+        "Beds",
+        "Sqm",
+        "Floor",
+        "Sale price",
+        "Pets",
+        "Available from",
+        "Posted",
+        "Post link",
+        "Cover photo",
+        "Search text",
+        "Updated",
+      ],
+      [
+        "BKKN-1",
+        "Quintara Phume",
+        "Sukhumvit",
+        "BTS Phrom Phong",
+        "19000",
+        "Condo",
+        "1BR 1BA",
+        "1",
+        "34",
+        "8",
+        "",
+        "No",
+        "",
+        "2026-12-20T09:57:31.873Z",
+        "https://facebook.com/p/1",
+        "https://lh3.googleusercontent.com/d/abc",
+        "On Nut Sukhumvit Bangna Quintara",
+        "2026-12-21T10:00:00.000Z",
+      ],
+    ]);
+    const joined = joinSearchIndex(sheet, index);
+    assert.equal(joined[0].postedAt, "2026-12-20T09:57:31.873Z");
+    assert.equal(joined[0].photoUrl, "https://lh3.googleusercontent.com/d/abc");
+    assert.equal(joined[0].myPostLink, "https://facebook.com/p/1");
+    assert.equal(joined[0].station, "BTS Phrom Phong");
+    assert.equal(joined[0].area, "Sukhumvit");
+    assert.match(joined[0].searchText || "", /Bangna/);
+    assert.equal(customerVisible(joined[0], now), true);
+    assert.equal(searchRooms(joined, { area: "Bangna" }, now).shown[0]?.code, "BKKN-1");
+    assert.equal(searchRooms(joined, { area: "Sukhumvit" }, now).shown[0]?.code, "BKKN-1");
+    const card = toCard(joined[0]);
+    assert.equal(card?.photoUrl, "https://lh3.googleusercontent.com/d/abc");
+    assert.equal(JSON.stringify(card).includes("Bangna"), false);
+    assert.equal(JSON.stringify(card).includes("Sukhumvit"), false);
+  });
+
+  it("keeps Sheet1 rooms when Search Index fails", async () => {
+    const csv = [
+      "Code,Condo Name,Price,Station,Status,My Post Link,Posted Date",
+      "BKKN-1,Quintara,19000,BTS Phrom Phong,Available,https://facebook.com/p/1,2026-12-20",
+    ].join("\n");
+    const service = new ListingsService(
+      {},
+      async (input) => {
+        if (String(input).includes("Search")) return new Response("down", { status: 500 });
+        return new Response(csv, { status: 200 });
+      },
+      () => now,
+    );
+    const inventory = await service.get();
+    assert.equal(inventory.configured, true);
+    assert.equal(inventory.error, undefined);
+    assert.equal(inventory.rooms[0]?.condoName, "Quintara");
+    assert.equal(inventory.rooms[0]?.postedAt?.slice(0, 10), "2026-12-20");
+    assert.equal(customerVisible(inventory.rooms[0]!, now), true);
   });
 
   it("builds a six-button rich menu", () => {

@@ -2,6 +2,7 @@ import { collectSecrets, customerSafeText } from "../redact.js";
 import type { Listing, RoomCard, RoomType, RoomTypeChoice, SearchQuery } from "../types.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const FRESH_MS = 14 * DAY_MS;
 
 const AREA_GROUPS: string[][] = [
   ["asoke", "asok", "phrom phong", "phloen chit", "ploenchit", "sukhumvit 21", "sukhumvit 23", "wireless"],
@@ -61,19 +62,16 @@ export function visibilityOf(listing: Listing, now: Date): { visible: boolean; r
   if (listing.price == null || listing.price <= 0) {
     return { visible: false, reason: "Price missing" };
   }
-  if (!listing.postedAt) return { visible: true, reason: "Available and posted" };
+  if (!listing.postedAt) return { visible: false, reason: "No post date" };
   const posted = Date.parse(listing.postedAt);
-  if (Number.isNaN(posted)) return { visible: true, reason: "Available and posted" };
-  const ageDays = (now.getTime() - posted) / DAY_MS;
-  if (ageDays < 0) return { visible: false, reason: "Post date is in the future" };
-  const limit = listing.price > 30000 ? 60 : 30;
-  if (ageDays > limit) {
-    return {
-      visible: false,
-      reason: `Posted ${Math.floor(ageDays)} days ago (limit ${limit} days)`,
-    };
+  if (Number.isNaN(posted)) return { visible: false, reason: "Post date is invalid" };
+  const ageMs = now.getTime() - posted;
+  if (ageMs < 0) return { visible: false, reason: "Post date is in the future" };
+  const ageDays = Math.floor(ageMs / DAY_MS);
+  if (ageMs > FRESH_MS) {
+    return { visible: false, reason: `Posted ${ageDays} days ago (limit 14 days)` };
   }
-  return { visible: true, reason: `Posted ${Math.floor(ageDays)} days ago` };
+  return { visible: true, reason: `Posted ${ageDays} days ago` };
 }
 
 export function customerVisible(listing: Listing, now: Date): boolean {
@@ -90,7 +88,7 @@ export function matchesArea(listing: Listing, areaRaw: string | undefined): bool
   if (!areaRaw || !areaRaw.trim()) return true;
   const area = norm(areaRaw);
   if (!area) return true;
-  const hay = norm(`${listing.station} ${listing.condoName}`);
+  const hay = norm(`${listing.station} ${listing.condoName} ${listing.area || ""} ${listing.searchText || ""}`);
   if (!hay) return false;
   if (hay.includes(area)) return true;
   const groups = AREA_GROUPS.filter((group) => group.some((alias) => aliasHit(area, alias)));
@@ -108,15 +106,21 @@ function matchesType(listing: Listing, roomType: RoomTypeChoice | undefined): bo
   return roomTypeOf(listing.layout) === roomType;
 }
 
-function sortForBudget(rooms: Listing[], budget?: number): Listing[] {
+function postedStamp(room: Listing): number {
+  if (!room.postedAt) return 0;
+  const stamp = Date.parse(room.postedAt);
+  return Number.isNaN(stamp) ? 0 : stamp;
+}
+
+function sortMatches(rooms: Listing[], budget?: number): Listing[] {
   return [...rooms].sort((a, b) => {
-    const ap = a.price ?? 0;
-    const bp = b.price ?? 0;
+    const byDate = postedStamp(b) - postedStamp(a);
+    if (byDate !== 0) return byDate;
     if (budget != null) {
-      const diff = Math.abs(ap - budget) - Math.abs(bp - budget);
-      if (diff !== 0) return diff;
+      const byPrice = Math.abs((a.price ?? 0) - budget) - Math.abs((b.price ?? 0) - budget);
+      if (byPrice !== 0) return byPrice;
     }
-    return ap - bp;
+    return (a.price ?? 0) - (b.price ?? 0);
   });
 }
 
@@ -135,11 +139,11 @@ export function searchRooms(all: Listing[], query: SearchQuery, now: Date): Sear
   if (query.budget != null) {
     const within = pool.filter((room) => (room.price ?? 0) <= query.budget!);
     if (within.length) {
-      return { kind: "results", shown: sortForBudget(within, query.budget).slice(0, 3) };
+      return { kind: "results", shown: sortMatches(within, query.budget).slice(0, 3) };
     }
     if (pool.length) {
       const floorPrice = Math.min(...pool.map((room) => room.price ?? Number.POSITIVE_INFINITY));
-      const floorRooms = sortForBudget(
+      const floorRooms = sortMatches(
         pool.filter((room) => room.price === floorPrice),
         floorPrice,
       ).slice(0, 3);
@@ -148,7 +152,7 @@ export function searchRooms(all: Listing[], query: SearchQuery, now: Date): Sear
     return { kind: "none", shown: [] };
   }
   if (!pool.length) return { kind: "none", shown: [] };
-  return { kind: "results", shown: sortForBudget(pool).slice(0, 3) };
+  return { kind: "results", shown: sortMatches(pool).slice(0, 3) };
 }
 
 export function roomsAboveBudget(
@@ -164,7 +168,7 @@ export function roomsAboveBudget(
       matchesType(room, query.roomType) &&
       (room.price ?? 0) > prev,
   );
-  const shown = sortForBudget(pool).slice(0, 3);
+  const shown = sortMatches(pool).slice(0, 3);
   const nextBudget = shown.length ? Math.max(...shown.map((room) => room.price ?? prev)) : undefined;
   return { shown, nextBudget };
 }

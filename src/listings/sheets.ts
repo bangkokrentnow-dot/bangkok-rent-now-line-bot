@@ -173,6 +173,82 @@ function parsePosted(raw: string, sourceKey: string): string | null {
   return null;
 }
 
+export type SearchIndexFields = {
+  code: string;
+  area: string;
+  station: string;
+  postedAt: string | null;
+  photoUrl: string;
+  postLink: string;
+  searchText: string;
+};
+
+const INDEX_ALIASES: Record<string, keyof SearchIndexFields | "posted"> = {
+  code: "code",
+  area: "area",
+  station: "station",
+  posted: "posted",
+  "post link": "postLink",
+  "cover photo": "photoUrl",
+  "search text": "searchText",
+};
+
+export function parseSearchIndex(values: unknown[][]): Map<string, SearchIndexFields> {
+  const index = new Map<string, SearchIndexFields>();
+  if (!values.length) return index;
+  let headerRow = -1;
+  for (let i = 0; i < Math.min(values.length, 5); i += 1) {
+    const joined = values[i].map((item) => cell(item).toLowerCase()).join(" | ");
+    if (joined.includes("code") && (joined.includes("posted") || joined.includes("condo"))) {
+      headerRow = i;
+      break;
+    }
+  }
+  if (headerRow < 0) return index;
+  const cols = new Map<keyof SearchIndexFields | "posted", number>();
+  values[headerRow].forEach((header, column) => {
+    const key = INDEX_ALIASES[cell(header).toLowerCase().replace(/\s+/g, " ")];
+    if (key && !cols.has(key)) cols.set(key, column);
+  });
+  if (!cols.has("code")) return index;
+  for (const row of values.slice(headerRow + 1)) {
+    const read = (key: keyof SearchIndexFields | "posted"): string => {
+      const at = cols.get(key);
+      if (at == null) return "";
+      return cell(row[at]);
+    };
+    const code = read("code");
+    if (!code || index.has(code.toLowerCase())) continue;
+    index.set(code.toLowerCase(), {
+      code,
+      area: read("area"),
+      station: read("station"),
+      postedAt: parsePosted(read("posted"), ""),
+      photoUrl: read("photoUrl"),
+      postLink: read("postLink"),
+      searchText: read("searchText"),
+    });
+  }
+  return index;
+}
+
+export function joinSearchIndex(listings: Listing[], index: Map<string, SearchIndexFields>): Listing[] {
+  if (!index.size) return listings;
+  return listings.map((listing) => {
+    const extra = index.get(listing.code.trim().toLowerCase());
+    if (!extra) return listing;
+    return {
+      ...listing,
+      postedAt: extra.postedAt || listing.postedAt,
+      photoUrl: listing.photoUrl.trim() || extra.photoUrl,
+      myPostLink: listing.myPostLink.trim() || extra.postLink,
+      station: listing.station.trim() || extra.station,
+      area: extra.area || listing.area,
+      searchText: extra.searchText || listing.searchText,
+    };
+  });
+}
+
 export function parseSheetValues(values: unknown[][]): Listing[] {
   if (!values.length) return [];
   let headerRow = 0;
@@ -231,15 +307,15 @@ function sheetTabOf(env: AppEnv): string {
   return env.GOOGLE_SHEET_TAB || DEFAULT_SHEET_TAB;
 }
 
-export function publicSheetCsvUrl(env: AppEnv): string {
+export const SEARCH_INDEX_TAB = "Search Index";
+
+export function publicSheetCsvUrl(env: AppEnv, tab = sheetTabOf(env)): string {
   const id = sheetIdOf(env);
-  const tab = encodeURIComponent(sheetTabOf(env));
-  return `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${tab}`;
+  return `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
 }
 
-async function fetchValues(env: AppEnv, fetchImpl: FetchLike): Promise<unknown[][]> {
+async function fetchValues(env: AppEnv, fetchImpl: FetchLike, tab: string): Promise<unknown[][]> {
   const id = sheetIdOf(env);
-  const tab = sheetTabOf(env);
   const headers: Record<string, string> = {};
   let url = `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(tab)}`;
   if (env.GOOGLE_SERVICE_ACCOUNT_JSON) {
@@ -252,7 +328,7 @@ async function fetchValues(env: AppEnv, fetchImpl: FetchLike): Promise<unknown[]
   } else if (env.GOOGLE_SHEETS_API_KEY) {
     url += `?key=${encodeURIComponent(env.GOOGLE_SHEETS_API_KEY)}`;
   } else {
-    url = publicSheetCsvUrl(env);
+    url = publicSheetCsvUrl(env, tab);
   }
   const response = await fetchImpl(url, { headers });
   if (!response.ok) {
@@ -299,9 +375,16 @@ export class ListingsService {
     }
     const credentials = this.configured();
     try {
-      const values = await fetchValues(this.env, this.fetchImpl);
+      const values = await fetchValues(this.env, this.fetchImpl, sheetTabOf(this.env));
       if (!credentials && !looksLikeSheet(values)) return this.sampleInventory();
-      const rooms = parseSheetValues(values);
+      let rooms = parseSheetValues(values);
+      try {
+        const indexValues = await fetchValues(this.env, this.fetchImpl, SEARCH_INDEX_TAB);
+        rooms = joinSearchIndex(rooms, parseSearchIndex(indexValues));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Search Index request failed";
+        console.error("Search Index fetch failed", message);
+      }
       const source = credentials ? "google_sheet" : "sheet";
       this.cache = { at: this.clock().getTime(), rooms, source };
       return { rooms, source, configured: true };

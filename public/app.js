@@ -145,7 +145,7 @@ async function loadRooms() {
   ]);
   $("#rooms-banner").innerHTML = source === "sample"
     ? `<h2>Sample listings</h2><p>These rooms power the simulator. The live LINE webhook will not quote them until the Google Sheet is connected${lineQuotesSample ? " (sample quotes are currently allowed on LINE)" : ""}.</p>`
-    : `<h2>Live sheet</h2><p>${configured ? "Connected" : "Not connected"}${error ? ` · ${escapeHtml(error)}` : ""}. Customers see Available rooms with a Facebook post. A Posted Date limits that to 30 days, or 60 days above ฿30,000.</p>`;
+    : `<h2>Live sheet</h2><p>${configured ? "Connected" : "Not connected"}${error ? ` · ${escapeHtml(error)}` : ""}. Customers only see Available rooms with a Facebook post from the last 14 days. Newest posts come first.</p>`;
   $("#room-list").innerHTML = rooms
     .map((room) => {
       const visible = room.visibility?.visible;

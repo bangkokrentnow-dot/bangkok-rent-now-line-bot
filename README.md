@@ -29,7 +29,7 @@ Open the desk at `http://localhost:3000`. The live webhook is `http://localhost:
 
 The sample list is for the desk simulator. Until a sheet is connected, the live LINE webhook will not invent prices or rooms.
 
-The live sheet is read from the public CSV when no Google API key is set. A row is shown when it is `Available` and `My Post Link` is filled. Add an optional `Posted Date` column (`YYYY-MM-DD`) to also hide posts older than 30 days — or 60 days when the price is above ฿30,000.
+The live list joins `Sheet1` with the `Search Index` tab. Customers only see rooms that are `Available`, have a Facebook post, and were posted within the last 14 days. Newest posts are shown first.
 
 ## LINE setup
 

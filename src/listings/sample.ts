@@ -58,7 +58,7 @@ const POSTS = {
  * Public condo facts from the agency's page, with contacts removed.
  * One canary row keeps a fake owner phone and unit so tests can prove
  * customer replies never repeat them. Dates are relative to `now` so the
- * simulator stays inside the 30/60 day window.
+ * simulator stays inside the 14-day window.
  */
 export function buildSampleListings(now: Date): Listing[] {
   const seeds: Seed[] = [
@@ -83,7 +83,7 @@ export function buildSampleListings(now: Date): Listing[] {
       sqm: "35",
       daysAgo: 45,
       myPostLink: POSTS.bearing,
-      remark: "Older post. Hidden from customers because it is under ฿30,000 and older than 30 days.",
+      remark: "Older post. Hidden from customers because it is older than 14 days.",
       sourceKey: "SAMPLE-BEARING-OLD",
     },
     {
@@ -210,9 +210,9 @@ export function buildSampleListings(now: Date): Listing[] {
       station: "BTS Thong Lo",
       layout: "2BR 2BA",
       sqm: "80",
-      daysAgo: 40,
+      daysAgo: 10,
       myPostLink: POSTS.waterford,
-      remark: "Above ฿30,000, so a post up to 60 days old can still be shown.",
+      remark: "Posted within the last 14 days.",
       sourceKey: "SAMPLE-WATERFORD",
     },
     {
@@ -260,7 +260,7 @@ export function buildSampleListings(now: Date): Listing[] {
       sqm: "30.5",
       daysAgo: null,
       myPostLink: POSTS.mobi,
-      remark: "No post date, so it stays visible while it is Available and posted.",
+      remark: "No post date, so customers do not see it.",
       sourceKey: "SAMPLE-UNDATED",
     },
   ];

@@ -73,6 +73,9 @@ export type Listing = {
   sourceKey: string;
   rentedDate: string;
   postedAt: string | null;
+  /** From Search Index. Used for matching, not shown to the customer. */
+  area?: string;
+  searchText?: string;
 };
 
 export type RoomCard = {
