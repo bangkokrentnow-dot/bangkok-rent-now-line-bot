@@ -95,6 +95,8 @@ describe("http app", () => {
       assert.match(deskJs, /Pause 12h/);
       assert.match(deskJs, /Not a slip/);
       assert.equal(deskJs.toLowerCase().includes("telegram"), false);
+      assert.match(deskJs, /CEO Bot Escalation/);
+      assert.match(deskJs, /Not configured/);
       const gone = await fetch(`${openServer.base}/api/webhook/telegram`, { method: "POST", body: "{}" });
       assert.equal(gone.status, 404);
       const css = (await (await fetch(`${openServer.base}/app.css`)).text()).toLowerCase();
@@ -103,6 +105,7 @@ describe("http app", () => {
       assert.match(css, /#c4a15a/);
       const status = await (await fetch(`${openServer.base}/api/admin/status`)).json();
       assert.equal(status.connections.sheet.source, "sample");
+      assert.equal(status.connections.ceo.configured, false);
       assert.equal(status.aiAutoReply, false);
       assert.equal(JSON.stringify(status).includes("test-secret"), false);
 

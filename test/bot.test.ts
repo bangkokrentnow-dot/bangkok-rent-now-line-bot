@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chooseLanguage, inbound, testContext, textOf } from "./helpers.js";
+import { createApp } from "../src/app.js";
 import type { AiClient } from "../src/ai.js";
+import type { BotEngine } from "../src/engine.js";
 import { toLineMessages } from "../src/line.js";
+import { createStore, type Store } from "../src/store.js";
 import { PROFILE_FIELDS } from "../src/types.js";
+import { chooseLanguage, inbound, listen, testContext, textOf } from "./helpers.js";
 
 const FORBIDDEN = ["CANARY-OWNER", "099-000-0000", "12/345"];
 
@@ -237,4 +240,125 @@ describe("customer bot", () => {
     assertClean(textOf(owner));
     assert.equal(store.alerts().some((alert) => alert.payload && (alert.payload as { escalate?: boolean }).escalate), true);
   });
+
+  it("holds an uncertain AI answer, records CEO Bot Confirm, and posts the CEO webhook", async () => {
+    const calls: { url: string; headers: HeadersInit | undefined; body: string }[] = [];
+    const app = createApp({
+      env: {
+        OPENAI_API_KEY: "test-key",
+        CEO_BOT_WEBHOOK_URL: "https://ceo.example/hook",
+        CEO_BOT_WEBHOOK_SECRET: "ceo-secret",
+      },
+      store: createStore(null),
+      dataFile: null,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const body = String(init?.body || "");
+        calls.push({ url, headers: init?.headers, body });
+        if (url === "https://ceo.example/hook") return new Response("{}", { status: 200 });
+        const asked = (JSON.parse(body) as { messages: { content: string }[] }).messages.at(-1)?.content || "";
+        const content = asked.includes("deposit")
+          ? JSON.stringify({
+              confident: false,
+              reply: "Guess: the deposit is ฿99,000 and we can make an exception.",
+              reason: "Deposit is not in the room list",
+              suggestedDraft: "I'll confirm the deposit with the team.",
+            })
+          : JSON.stringify({
+              confident: true,
+              reply: "Quintara Phume is ฿19,000 a month near BTS Phrom Phong.",
+              reason: "Listed on the posted rooms",
+            });
+        return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+      },
+    });
+    const engine = app.locals.engine as BotEngine;
+    const store = app.locals.store as Store;
+    await engine.handle(inbound("ceo", { type: "postback", postbackData: "action=lang&lang=en" }));
+    const sure = await engine.handle(inbound("ceo", { text: "How much is Quintara?" }));
+    assert.match(textOf(sure), /19,000/);
+    assert.equal(calls.some((call) => call.url.includes("ceo.example")), false);
+    const prompt = calls.find((call) => call.url.includes("api.openai.com"))?.body || "";
+    assert.match(prompt, /confident/);
+    assert.match(prompt, /owner negotiation/);
+    assert.match(prompt, /deposit or contract exceptions/);
+
+    const unsure = await engine.handle(inbound("ceo", { text: "What is the deposit for Quintara?" }));
+    const customer = textOf(unsure);
+    assert.match(customer, /The team is checking this and will confirm shortly/);
+    assert.equal(customer.includes("99,000"), false);
+    assert.equal(customer.includes("exception"), false);
+    assert.equal(customer.includes("Guess"), false);
+    const alert = store.alerts().find((item) => item.type === "CEO BOT CONFIRM");
+    assert.ok(alert);
+    assert.equal(alert.title, "CEO Bot Confirm");
+    assert.match(alert.body, /What is the deposit for Quintara/);
+    assert.match(alert.body, /Deposit is not in the room list/);
+    assert.match(alert.body, /I'll confirm the deposit with the team/);
+    const post = calls.find((call) => call.url === "https://ceo.example/hook");
+    assert.ok(post);
+    assert.equal(headerValue(post.headers, "authorization"), "Bearer ceo-secret");
+    assert.equal(headerValue(post.headers, "content-type"), "application/json");
+    assert.deepEqual(JSON.parse(post.body), {
+      event: "ai_unsure",
+      alertId: alert.id,
+      customerId: "ceo",
+      customerName: "",
+      language: "en",
+      message: "What is the deposit for Quintara?",
+      reason: "Deposit is not in the room list",
+      suggestedDraft: "I'll confirm the deposit with the team.",
+      timestamp: alert.createdAt,
+    });
+
+    const { server, base } = await listen(app);
+    try {
+      const status = await (await fetch(`${base}/api/admin/status`)).json();
+      assert.equal(status.connections.ceo.configured, true);
+      const packed = JSON.stringify(status);
+      assert.equal(packed.includes("ceo-secret"), false);
+      assert.equal(packed.includes("https://ceo.example/hook"), false);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("logs a failed CEO webhook without guessing to the customer", async () => {
+    const app = createApp({
+      env: {
+        OPENAI_API_KEY: "test-key",
+        CEO_BOT_WEBHOOK_URL: "https://ceo.example/hook",
+        CEO_BOT_WEBHOOK_SECRET: "ceo-secret",
+      },
+      store: createStore(null),
+      dataFile: null,
+      fetchImpl: async (input) => {
+        if (String(input).includes("ceo.example")) return new Response("down", { status: 502 });
+        const content = JSON.stringify({
+          confident: false,
+          reply: "Maybe the rent is ฿12,000.",
+          reason: "Not listed",
+          suggestedDraft: "Check the price.",
+        });
+        return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+      },
+    });
+    const engine = app.locals.engine as BotEngine;
+    await engine.handle(inbound("fail-ceo", { type: "postback", postbackData: "action=lang&lang=th" }));
+    const result = await engine.handle(inbound("fail-ceo", { text: "Is this room pet friendly?" }));
+    assert.match(textOf(result), /ทีมกำลังตรวจสอบเรื่องนี้อยู่/);
+    assert.equal(textOf(result).includes("12,000"), false);
+    assert.match(engine.problems.join("\n"), /CEO bot webhook failed \(502\)/);
+  });
 });
+
+function headerValue(headers: HeadersInit | undefined, name: string): string {
+  if (!headers) return "";
+  if (headers instanceof Headers) return headers.get(name) || "";
+  if (Array.isArray(headers)) {
+    const found = headers.find(([key]) => key.toLowerCase() === name.toLowerCase());
+    return found?.[1] || "";
+  }
+  const record = headers as Record<string, string>;
+  return record[name] || record[name.toLowerCase()] || "";
+}

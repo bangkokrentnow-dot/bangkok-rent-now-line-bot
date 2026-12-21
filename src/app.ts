@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createAiClient } from "./ai.js";
+import { createCeoClient } from "./ceo.js";
 import { BotEngine, type StaffResult } from "./engine.js";
 import { t } from "./i18n.js";
 import { customerVisible, visibilityOf } from "./listings/search.js";
@@ -79,6 +80,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     getInventory: async (channel: Channel) => forChannel(await listings.get(), channel, env.ALLOW_SAMPLE_ON_LINE === "true"),
     ai: createAiClient(env, fetchImpl),
     aiEnabled: () => effectiveAi(env, store.settings().aiAutoReply),
+    ceo: createCeoClient(env, fetchImpl),
   });
 
   const app = express();
@@ -214,6 +216,7 @@ export function createApp(opts: CreateAppOptions = {}) {
             configured: aiConfigured(env),
             provider: env.AI_PROVIDER || (env.OPENAI_API_KEY ? "openai" : env.XAI_API_KEY ? "xai" : null),
           },
+          ceo: { configured: Boolean(env.CEO_BOT_WEBHOOK_URL) },
         },
         problems: engine.problems,
       });

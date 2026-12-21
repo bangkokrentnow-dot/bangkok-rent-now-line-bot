@@ -29,7 +29,8 @@ import {
 } from "./i18n.js";
 import { langFromRent, normalizeRentValue, parseTenantCommand, rentSummary } from "./tenant.js";
 import { newId, type Store } from "./store.js";
-import type { AiClient } from "./ai.js";
+import type { AiAnswer, AiClient } from "./ai.js";
+import type { CeoClient } from "./ceo.js";
 import type {
   Alert,
   AlertType,
@@ -98,6 +99,7 @@ const ALERT_TITLES: Record<string, string> = {
   PHOTO: "📷 PHOTO",
   CANCEL: "🚫 CANCEL",
   "CHANGE TIME": "🕑 CHANGE TIME",
+  "CEO BOT CONFIRM": "CEO Bot Confirm",
 };
 
 function alertTitle(type: string): string {
@@ -110,6 +112,7 @@ type EngineOptions = {
   getInventory: (channel: Channel) => Promise<Inventory>;
   ai: AiClient;
   aiEnabled: () => boolean;
+  ceo?: CeoClient;
 };
 
 export class BotEngine {
@@ -889,16 +892,23 @@ export class BotEngine {
           rooms: cards,
           secrets,
         });
-        const safe = customerSafeText(answer.text, secrets);
-        if (answer.escalate || safe.length < 8) {
-          alerts.push(await this.makeAlert(chat, "CONTACT", "AI handed to the team", question, { need: question, escalate: true }));
-          messages.push({ type: "text", text: safe.length >= 8 ? safe : t(chat.language, "escalate") });
+        if (!this.answerIsConfident(answer, secrets)) {
+          await this.confirmWithCeo(chat, question, answer, secrets, messages, alerts);
           return;
         }
-        messages.push({ type: "text", text: safe });
+        messages.push({ type: "text", text: customerSafeText(answer.text, secrets) });
         return;
       } catch (error) {
         this.rememberProblem(error);
+        await this.confirmWithCeo(
+          chat,
+          question,
+          { text: "", escalate: true, confident: false, reason: "AI is unavailable" },
+          secrets,
+          messages,
+          alerts,
+        );
+        return;
       }
     }
     alerts.push(await this.makeAlert(chat, "CONTACT", "Customer message", question, { need: question }));
@@ -1144,6 +1154,50 @@ export class BotEngine {
 
   private qrLabel(label: string, data: string): QuickReply {
     return { label: [...label].slice(0, 20).join(""), data };
+  }
+
+  private answerIsConfident(answer: AiAnswer, secrets: string[]): boolean {
+    if (answer.confident === false || answer.escalate) return false;
+    return customerSafeText(answer.text, secrets).length >= 8;
+  }
+
+  private async confirmWithCeo(
+    chat: ChatRecord,
+    question: string,
+    answer: AiAnswer,
+    secrets: string[],
+    messages: OutMessage[],
+    alerts: Alert[],
+  ): Promise<void> {
+    const reason = answer.reason?.trim() || "The answer is not fully grounded in the posted rooms.";
+    const suggestedDraft = customerSafeText(answer.suggestedDraft || answer.text || "", secrets).trim();
+    const body = [`Question: ${question}`, `Reason: ${reason}`, `Suggested draft: ${suggestedDraft}`].join("\n");
+    const alert = await this.makeAlert(chat, "CEO BOT CONFIRM", "CEO Bot Confirm", body, {
+      question,
+      reason,
+      suggestedDraft,
+    });
+    alerts.push(alert);
+    if (this.canAuto(chat)) {
+      messages.push(this.say(chat, "ceo_checking"));
+      chat.lastAutoMessageAt = this.now().toISOString();
+    }
+    if (!this.opts.ceo) return;
+    try {
+      await this.opts.ceo.notify({
+        event: "ai_unsure",
+        alertId: alert.id,
+        customerId: chat.id,
+        customerName: chat.profile.customerName || "",
+        language: chat.language,
+        message: question,
+        reason,
+        suggestedDraft,
+        timestamp: alert.createdAt,
+      });
+    } catch (error) {
+      this.rememberProblem(error);
+    }
   }
 
   private canAuto(chat: ChatRecord): boolean {

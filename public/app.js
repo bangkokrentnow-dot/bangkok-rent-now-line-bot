@@ -57,6 +57,7 @@ async function loadStatus() {
     ["LINE", lineOn, lineOn ? "Secret and token are set" : "Add the channel secret and access token"],
     ["Google Sheet", sheet.configured && !sheet.error, sheet.configured ? `${sheet.source} · ${sheet.visible} visible` : "Sample list in the simulator"],
     ["AI", status.aiConfigured, status.aiConfigured ? status.connections.ai.provider : "No API key yet"],
+    ["CEO Bot Escalation", Boolean(status.connections.ceo?.configured), status.connections.ceo?.configured ? "Configured" : "Not configured"],
   ];
   $("#status-grid").innerHTML = cards
     .map(

@@ -23,6 +23,7 @@ Open the desk at `http://localhost:3000`. The live webhook is `http://localhost:
 | `ADMIN_TOKEN` | Locks the desk. Leave empty only on your own machine. |
 | `GOOGLE_SHEETS_API_KEY` or `GOOGLE_SERVICE_ACCOUNT_JSON` | Live sheet. ID defaults to the Bangkok Rent Now Listing sheet, tab `Sheet1`. |
 | `OPENAI_API_KEY` or `XAI_API_KEY` | AI answers. Optional `AI_MODEL` and `AI_PROVIDER=xai`. |
+| `CEO_BOT_WEBHOOK_URL` and `CEO_BOT_WEBHOOK_SECRET` | When an AI answer is not fully certain, the desk records **CEO Bot Confirm** and POSTs the question to this webhook. |
 | `PUBLIC_BASE_URL` | HTTPS origin used for Flex images. |
 | `ALLOW_SAMPLE_ON_LINE` | Set to `true` only if a staging webhook should quote the built-in sample rooms. |
 

@@ -50,7 +50,8 @@ export type AlertType =
   | "LOW BUDGET"
   | "PHOTO"
   | "CANCEL"
-  | "CHANGE TIME";
+  | "CHANGE TIME"
+  | "CEO BOT CONFIRM";
 
 export type AlertStatus = "open" | "confirmed" | "other_time" | "unavailable";
 
@@ -215,6 +216,8 @@ export type AppEnv = {
   XAI_API_KEY?: string;
   AI_MODEL?: string;
   AI_PROVIDER?: string;
+  CEO_BOT_WEBHOOK_URL?: string;
+  CEO_BOT_WEBHOOK_SECRET?: string;
   GOOGLE_SHEETS_API_KEY?: string;
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_SHEET_ID?: string;
@@ -235,6 +238,8 @@ const ENV_KEYS = [
   "XAI_API_KEY",
   "AI_MODEL",
   "AI_PROVIDER",
+  "CEO_BOT_WEBHOOK_URL",
+  "CEO_BOT_WEBHOOK_SECRET",
   "GOOGLE_SHEETS_API_KEY",
   "GOOGLE_SERVICE_ACCOUNT_JSON",
   "GOOGLE_SHEET_ID",

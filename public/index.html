@@ -76,6 +76,7 @@
           <li>Come back here and tap <strong>Install rich menu</strong>. The six buttons are Find a Room, Book a Viewing, Contact Agent, TM30, Repairs, and Lease &amp; Move-out.</li>
           <li>Optional: <strong>GOOGLE_SHEETS_API_KEY</strong> or <strong>GOOGLE_SERVICE_ACCOUNT_JSON</strong> for the live sheet. Add a <strong>Posted Date</strong> column (YYYY-MM-DD). Without a date, a row stays off the customer list.</li>
           <li>Optional: <strong>OPENAI_API_KEY</strong> or <strong>XAI_API_KEY</strong> for AI answers.</li>
+          <li>Optional: <strong>CEO_BOT_WEBHOOK_URL</strong> and <strong>CEO_BOT_WEBHOOK_SECRET</strong>. An uncertain AI answer is held for CEO Bot confirmation instead of being sent to the customer.</li>
           <li>Set <strong>ADMIN_TOKEN</strong> before sharing this desk. The webhook stays public so LINE can reach it. The desk does not.</li>
         </ol>
         <div class="actions">
@@ -142,6 +143,7 @@
         <button type="button" class="chip" data-filter="REPAIRS">Repairs</button>
         <button type="button" class="chip" data-filter="LEASE">Lease</button>
         <button type="button" class="chip" data-filter="MOVE-OUT">Move-out</button>
+        <button type="button" class="chip" data-filter="CEO BOT CONFIRM">CEO Bot</button>
       </div>
       <p id="alert-note" class="fine" aria-live="polite"></p>
       <div id="alert-list" class="stack"></div>
