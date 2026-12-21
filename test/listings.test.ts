@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildSampleListings } from "../src/listings/sample.js";
-import { AREA_ZONE_BUTTONS, customerVisible, matchesArea, mentionsPets, parseSearch, prefersShortLease, searchRooms, tidyRemark, toCard, visibilityOf } from "../src/listings/search.js";
+import { AREA_ZONE_BUTTONS, customerVisible, isBroadZone, matchesArea, mentionsPets, parseSearch, prefersShortLease, searchRooms, stationChoices, tidyRemark, toCard, visibilityOf } from "../src/listings/search.js";
+import { t } from "../src/i18n.js";
 import {
   ListingsService,
   isPetFriendlyListing,
@@ -339,6 +340,53 @@ describe("listing rules", () => {
     const card = toCard({ ...rooms[0], remark: ". 19,000-20,000 negotiable" });
     assert.match(card?.note || "", /^19,000-20,000 negotiable/);
     assert.equal(card?.note.startsWith("."), false);
+  });
+
+  it("narrows a zone to one station and skips the station step for a typed station", () => {
+    const posted = "2026-12-18T00:00:00.000Z";
+    const link = "https://facebook.com/p/1";
+    const base = {
+      price: 20000,
+      layout: "1BR",
+      sqm: "30",
+      ownerAgent: "Owner",
+      status: "Available",
+      myPostLink: link,
+      originalLink: "",
+      contact: "",
+      remark: "",
+      video: "",
+      photoUrl: "",
+      sourceKey: "",
+      rentedDate: "",
+      postedAt: posted,
+    };
+    const rooms = [
+      { ...base, code: "NUT", condoName: "On Nut House", station: "BTS On Nut", sourceKey: "NUT" },
+      { ...base, code: "KHANONG", condoName: "Khanong House", station: "BTS Phra Khanong", sourceKey: "KHANONG" },
+      { ...base, code: "RAM9", condoName: "TC Green", station: "MRT Phra Ram 9", sourceKey: "RAM9" },
+      { ...base, code: "RAMA4", condoName: "Aspire Sukhumvit-Rama 4", station: "BTS Phra Khanong", sourceKey: "RAMA4" },
+    ];
+    assert.equal(isBroadZone("Sukhumvit"), true);
+    assert.equal(isBroadZone("On Nut"), false);
+    assert.equal(isBroadZone("MRT Phra Ram 9"), false);
+    const sukhumvit = searchRooms(rooms, { area: "Sukhumvit" }, now).shown.map((room) => room.code).sort();
+    assert.deepEqual(sukhumvit, ["KHANONG", "NUT", "RAMA4"]);
+    assert.deepEqual(searchRooms(rooms, { area: "On Nut" }, now).shown.map((room) => room.code), ["NUT"]);
+    assert.deepEqual(searchRooms(rooms, { area: "Rama 9" }, now).shown.map((room) => room.code), ["RAM9"]);
+    const choices = stationChoices("Bang Na / On Nut");
+    assert.equal(choices.some((choice) => choice.query === "On Nut"), true);
+    assert.equal(choices.some((choice) => choice.allKey === "all_bangna"), true);
+    for (const zone of AREA_ZONE_BUTTONS) {
+      for (const choice of stationChoices(zone.query)) {
+        assert.equal([...choice.label].length <= 20, true, choice.label);
+      }
+    }
+    for (const lang of ["en", "my", "th"] as const) {
+      for (const key of ["all_sukhumvit", "all_sathorn", "all_rama9", "all_ratchada", "all_ari", "all_bangna", "qr_any_area"]) {
+        assert.equal([...t(lang, key)].length <= 20, true, `${lang} ${key}`);
+      }
+    }
   });
 
   it("offers the broad area zones before individual stations", () => {

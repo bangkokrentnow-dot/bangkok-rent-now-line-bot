@@ -309,6 +309,36 @@ describe("customer bot", () => {
     assert.equal(store.getChat("term")?.profile.contractLength, "6 Months");
   });
 
+  it("goes Zone, then station, then budget, and skips station for Any Area or a typed station", async () => {
+    const { engine } = testContext();
+    await chooseLanguage(engine, "zones");
+    const menu = await engine.handle(inbound("zones", { type: "postback", postbackData: "action=find" }));
+    assert.match(JSON.stringify(menu.messages), /Sukhumvit/);
+    const sukhumvit = await engine.handle(inbound("zones", { type: "postback", postbackData: "action=area&value=Sukhumvit" }));
+    const stationBlob = JSON.stringify(sukhumvit.messages);
+    assert.match(textOf(sukhumvit), /station or sub-area/i);
+    assert.match(stationBlob, /Nana \/ Asok/);
+    assert.match(stationBlob, /On Nut/);
+    assert.match(stationBlob, /All Sukhumvit/);
+    assert.equal(/highest monthly rent/i.test(textOf(sukhumvit)), false);
+    const narrowed = await engine.handle(inbound("zones", { type: "postback", postbackData: "action=station&value=On%20Nut" }));
+    assert.match(textOf(narrowed), /highest monthly rent/i);
+
+    await engine.handle(inbound("zones", { type: "postback", postbackData: "action=find" }));
+    const anyArea = await engine.handle(inbound("zones", { type: "postback", postbackData: "action=area&value=" }));
+    assert.match(textOf(anyArea), /highest monthly rent/i);
+    assert.equal(/station or sub-area/i.test(textOf(anyArea)), false);
+
+    await engine.handle(inbound("zones", { type: "postback", postbackData: "action=find" }));
+    const typed = await engine.handle(inbound("zones", { text: "MRT Phra Ram 9" }));
+    assert.match(textOf(typed), /highest monthly rent/i);
+    assert.equal(/station or sub-area/i.test(textOf(typed)), false);
+    const typedNut = await engine.handle(inbound("zones", { type: "postback", postbackData: "action=find" }));
+    assert.match(JSON.stringify(typedNut.messages), /Sukhumvit/);
+    const onNut = await engine.handle(inbound("zones", { text: "On Nut" }));
+    assert.match(textOf(onNut), /highest monthly rent/i);
+  });
+
   it("starts the room finder after Hello then English and never says please wait", async () => {
     const { engine } = testContext();
     const hello = await engine.handle(inbound("greet", { text: "Hello" }));

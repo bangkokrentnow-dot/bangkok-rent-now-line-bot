@@ -69,6 +69,9 @@ const PLACE_ALIASES: string[][] = [
   ["samrong", "สำโรง"],
   ["sathorn", "sathon", "สาทร"],
   ["phaya thai", "phayathai", "พญาไท"],
+  ["victory monument", "อนุสาวรีย์ชัยสมรภูมิ", "อนุสาวรีย์"],
+  ["cultural centre", "thailand cultural centre", "ศูนย์วัฒนธรรม"],
+  ["asoke rama 9", "asok rama 9"],
 ];
 
 /** Broad first-step zones. These apply only when the customer picks the zone, not when they name one station. */
@@ -76,9 +79,55 @@ const ZONE_STATIONS: Record<string, string[]> = {
   sukhumvit: ["nana", "asok", "phrom phong", "thong lo", "ekkamai", "phra khanong", "on nut", "bang chak", "punnawithi", "udom suk", "phloen chit", "chit lom"],
   "sathorn silom": ["sathorn", "silom", "sala daeng", "chong nonsi", "surasak", "saphan taksin", "saint louis"],
   "rama 9": ["rama 9", "asoke rama 9", "asok rama 9"],
-  "ratchada huai khwang": ["ratchada", "huai khwang", "sutthisan"],
-  "ari phaya thai": ["ari", "phaya thai", "saphan khwai"],
+  "ratchada huai khwang": ["ratchada", "huai khwang", "sutthisan", "cultural centre", "ladprao"],
+  "ari phaya thai": ["ari", "phaya thai", "saphan khwai", "victory monument"],
   "bang na on nut": ["bang na", "on nut", "bearing", "udom suk", "bang chak", "punnawithi"],
+};
+
+const ZONE_CHOICES: Record<string, { label: string; query: string; allKey?: string }[]> = {
+  sukhumvit: [
+    { label: "Nana / Asok", query: "Nana / Asok" },
+    { label: "Phrom Phong", query: "Phrom Phong" },
+    { label: "Thong Lo", query: "Thong Lo" },
+    { label: "Ekkamai", query: "Ekkamai" },
+    { label: "Phra Khanong", query: "Phra Khanong" },
+    { label: "On Nut", query: "On Nut" },
+    { label: "All Sukhumvit", query: "Sukhumvit", allKey: "all_sukhumvit" },
+  ],
+  "sathorn silom": [
+    { label: "Chong Nonsi", query: "Chong Nonsi" },
+    { label: "Sala Daeng", query: "Sala Daeng" },
+    { label: "Surasak", query: "Surasak" },
+    { label: "Saphan Taksin", query: "Saphan Taksin" },
+    { label: "All Sathorn", query: "Sathorn / Silom", allKey: "all_sathorn" },
+  ],
+  "rama 9": [
+    { label: "MRT Phra Ram 9", query: "MRT Phra Ram 9" },
+    { label: "Asoke-Rama 9", query: "Asoke-Rama 9" },
+    { label: "All Rama 9", query: "Rama 9", allKey: "all_rama9" },
+  ],
+  "ratchada huai khwang": [
+    { label: "Huai Khwang", query: "Huai Khwang" },
+    { label: "Cultural Centre", query: "Cultural Centre" },
+    { label: "Sutthisan", query: "Sutthisan" },
+    { label: "Ladprao", query: "Ladprao" },
+    { label: "All Ratchada", query: "Ratchada / Huai Khwang", allKey: "all_ratchada" },
+  ],
+  "ari phaya thai": [
+    { label: "Ari", query: "Ari" },
+    { label: "Phaya Thai", query: "Phaya Thai" },
+    { label: "Victory Monument", query: "Victory Monument" },
+    { label: "Saphan Khwai", query: "Saphan Khwai" },
+    { label: "All Ari", query: "Ari / Phaya Thai", allKey: "all_ari" },
+  ],
+  "bang na on nut": [
+    { label: "On Nut", query: "On Nut" },
+    { label: "Bang Chak", query: "Bang Chak" },
+    { label: "Punnawithi", query: "Punnawithi" },
+    { label: "Udom Suk", query: "Udom Suk" },
+    { label: "Bang Na", query: "Bang Na" },
+    { label: "All Bang Na", query: "Bang Na / On Nut", allKey: "all_bangna" },
+  ],
 };
 
 export const AREA_ZONE_BUTTONS = [
@@ -186,7 +235,25 @@ function containsAlias(hay: string, alias: string): boolean {
 }
 
 function groupsFor(area: string): string[][] {
-  return PLACE_ALIASES.filter((group) => group.some((alias) => containsAlias(area, alias)));
+  let best = 0;
+  const hits: { group: string[]; len: number }[] = [];
+  for (const group of PLACE_ALIASES) {
+    let len = 0;
+    for (const alias of group) {
+      if (containsAlias(area, alias)) len = Math.max(len, [...alias].length);
+    }
+    if (len > 0) hits.push({ group, len });
+    if (len > best) best = len;
+  }
+  return hits.filter((hit) => hit.len === best).map((hit) => hit.group);
+}
+
+export function isBroadZone(areaRaw: string): boolean {
+  return Boolean(ZONE_STATIONS[norm(areaRaw)]);
+}
+
+export function stationChoices(zoneQuery: string): { label: string; query: string; allKey?: string }[] {
+  return ZONE_CHOICES[norm(zoneQuery)] ?? [];
 }
 
 function isGenericQuery(area: string): boolean {

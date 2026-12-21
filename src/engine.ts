@@ -1,6 +1,8 @@
 import { collectSecrets, customerSafeText, digitCount } from "./redact.js";
 import {
   AREA_ZONE_BUTTONS,
+  isBroadZone,
+  stationChoices,
   baht,
   customerVisible,
   describeQuery,
@@ -402,6 +404,10 @@ export class BotEngine {
       await this.captureArea(chat, params.get("value") || "", messages, alerts);
       return true;
     }
+    if (action === "station") {
+      await this.captureStation(chat, params.get("value") || "", messages, alerts);
+      return true;
+    }
     if (action === "budget") {
       await this.captureBudget(chat, Number(params.get("max") || ""), messages, alerts);
       return true;
@@ -449,6 +455,7 @@ export class BotEngine {
   private async startRoomFinder(chat: ChatRecord, messages: OutMessage[], welcome: boolean): Promise<void> {
     chat.flow = "find_area";
     chat.draft.area = undefined;
+    chat.draft.zone = undefined;
     chat.draft.contract = undefined;
     chat.lastSearch = null;
     const question = await this.areaQuestion(chat);
@@ -494,7 +501,7 @@ export class BotEngine {
     alerts: Alert[],
   ): Promise<void> {
     const flow = chat.flow as Flow;
-    if ((flow === "find_area" || flow === "find_budget" || flow === "find_type" || flow === "find_contract") && input.type === "image") {
+    if ((flow === "find_area" || flow === "find_station" || flow === "find_budget" || flow === "find_type" || flow === "find_contract") && input.type === "image") {
       await this.loosePhoto(chat, input, messages, alerts);
       return;
     }
@@ -513,6 +520,15 @@ export class BotEngine {
         return;
       }
       await this.captureArea(chat, isAnyArea(text) ? "" : text, messages, alerts);
+      return;
+    }
+    if (flow === "find_station") {
+      if (!text) return void messages.push(this.stationQuestion(chat));
+      if (isAnyArea(text) || /^all\b/i.test(text)) {
+        await this.captureStation(chat, chat.draft.zone || "", messages, alerts);
+        return;
+      }
+      await this.captureStation(chat, text, messages, alerts);
       return;
     }
     if (flow === "find_budget") {
@@ -644,12 +660,43 @@ export class BotEngine {
   }
 
   private async captureArea(chat: ChatRecord, area: string, messages: OutMessage[], alerts: Alert[]): Promise<void> {
+    if (!area) {
+      chat.draft.zone = undefined;
+      chat.draft.area = "";
+      await this.afterPlace(chat, messages, alerts);
+      return;
+    }
+    if (isBroadZone(area)) {
+      chat.draft.zone = area;
+      chat.draft.area = area;
+      chat.flow = "find_station";
+      messages.push(this.stationQuestion(chat));
+      return;
+    }
+    chat.draft.zone = undefined;
     chat.draft.area = area;
-    const budget = chat.lastSearch?.budget;
-    const roomType = chat.lastSearch?.roomType;
+    await this.afterPlace(chat, messages, alerts);
+  }
+
+  private async captureStation(chat: ChatRecord, value: string, messages: OutMessage[], alerts: Alert[]): Promise<void> {
+    const keepZone = !value || value === chat.draft.zone || isBroadZone(value);
+    chat.draft.area = keepZone ? chat.draft.zone || chat.draft.area || "" : value;
+    await this.afterPlace(chat, messages, alerts);
+  }
+
+  private async afterPlace(chat: ChatRecord, messages: OutMessage[], alerts: Alert[]): Promise<void> {
+    const area = chat.draft.area;
+    const budget = chat.draft.budget ? Number(chat.draft.budget) : chat.lastSearch?.budget;
+    const roomType = (chat.draft.roomType || chat.lastSearch?.roomType) as RoomTypeChoice | undefined;
     if (budget != null && roomType) {
+      const contract = chat.draft.contract || chat.lastSearch?.contract;
+      if (!contract) {
+        chat.flow = "find_contract";
+        messages.push(this.contractQuestion(chat));
+        return;
+      }
       chat.flow = null;
-      await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat) }, messages, alerts);
+      await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat), contract }, messages, alerts);
       return;
     }
     chat.flow = "find_budget";
@@ -721,6 +768,20 @@ export class BotEngine {
     const intro = t(chat.language, widened ? "find_pets_other" : "find_intro");
     if (query.contract !== "6m") return intro;
     return `${intro}\n\n${t(chat.language, "find_six_month")}`;
+  }
+
+  private stationQuestion(chat: ChatRecord): OutMessage {
+    const choices = stationChoices(chat.draft.zone || chat.draft.area || "");
+    return {
+      type: "text",
+      text: t(chat.language, "find_station"),
+      quickReplies: choices.map((choice) =>
+        this.qrLabel(
+          choice.allKey ? t(chat.language, choice.allKey) : choice.label,
+          `action=station&value=${encodeURIComponent(choice.query)}`,
+        ),
+      ),
+    };
   }
 
   private contractQuestion(chat: ChatRecord): OutMessage {

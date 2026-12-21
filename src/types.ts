@@ -25,6 +25,7 @@ export type ProfileField = (typeof PROFILE_FIELDS)[number];
 
 export type Flow =
   | "find_area"
+  | "find_station"
   | "find_budget"
   | "find_type"
   | "find_contract"
@@ -112,6 +113,7 @@ export type SearchQuery = {
 
 export type Draft = {
   area?: string;
+  zone?: string;
   budget?: string;
   roomType?: string;
   pets?: string;
