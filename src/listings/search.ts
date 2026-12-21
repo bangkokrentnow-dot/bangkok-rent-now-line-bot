@@ -1,5 +1,5 @@
 import { collectSecrets, customerSafeText } from "../redact.js";
-import type { Listing, RoomCard, RoomType, RoomTypeChoice, SearchQuery } from "../types.js";
+import type { ContractChoice, Listing, RoomCard, RoomType, RoomTypeChoice, SearchQuery } from "../types.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FRESH_MS = 14 * DAY_MS;
@@ -117,8 +117,16 @@ function postedStamp(room: Listing): number {
   return Number.isNaN(stamp) ? 0 : stamp;
 }
 
-function sortMatches(rooms: Listing[], budget?: number): Listing[] {
+export function prefersShortLease(listing: Listing): boolean {
+  return /6[\s-]*months?|short[\s-]*term|6\s*เดือน/i.test(`${listing.remark || ""}\n${listing.searchText || ""}`);
+}
+
+function sortMatches(rooms: Listing[], budget?: number, contract?: ContractChoice): Listing[] {
   return [...rooms].sort((a, b) => {
+    if (contract === "6m") {
+      const preferred = Number(prefersShortLease(b)) - Number(prefersShortLease(a));
+      if (preferred !== 0) return preferred;
+    }
     const byDate = postedStamp(b) - postedStamp(a);
     if (byDate !== 0) return byDate;
     if (budget != null) {
@@ -145,10 +153,11 @@ export function searchRooms(all: Listing[], query: SearchQuery, now: Date): Sear
   );
   if (query.pets) {
     const within = query.budget != null ? pool.filter((room) => (room.price ?? 0) <= query.budget!) : pool;
-    if (within.length) return { kind: "results", shown: sortMatches(within, query.budget).slice(0, 3) };
+    if (within.length) return { kind: "results", shown: sortMatches(within, query.budget, query.contract).slice(0, 3) };
     const others = sortMatches(
       visible.filter((room) => room.petFriendly === true),
       query.budget,
+      query.contract,
     ).slice(0, 3);
     if (others.length) return { kind: "results", shown: others, widened: true };
     return { kind: "none", shown: [] };
@@ -156,20 +165,21 @@ export function searchRooms(all: Listing[], query: SearchQuery, now: Date): Sear
   if (query.budget != null) {
     const within = pool.filter((room) => (room.price ?? 0) <= query.budget!);
     if (within.length) {
-      return { kind: "results", shown: sortMatches(within, query.budget).slice(0, 3) };
+      return { kind: "results", shown: sortMatches(within, query.budget, query.contract).slice(0, 3) };
     }
     if (pool.length) {
       const floorPrice = Math.min(...pool.map((room) => room.price ?? Number.POSITIVE_INFINITY));
       const floorRooms = sortMatches(
         pool.filter((room) => room.price === floorPrice),
         floorPrice,
+        query.contract,
       ).slice(0, 3);
       return { kind: "low_budget", shown: [], floorPrice, floorRooms };
     }
     return { kind: "none", shown: [] };
   }
   if (!pool.length) return { kind: "none", shown: [] };
-  return { kind: "results", shown: sortMatches(pool).slice(0, 3) };
+  return { kind: "results", shown: sortMatches(pool, undefined, query.contract).slice(0, 3) };
 }
 
 export function roomsAboveBudget(
@@ -186,7 +196,7 @@ export function roomsAboveBudget(
       matchesPets(room, query.pets) &&
       (room.price ?? 0) > prev,
   );
-  const shown = sortMatches(pool).slice(0, 3);
+  const shown = sortMatches(pool, undefined, query.contract).slice(0, 3);
   const nextBudget = shown.length ? Math.max(...shown.map((room) => room.price ?? prev)) : undefined;
   return { shown, nextBudget };
 }
@@ -230,6 +240,14 @@ export function toCard(listing: Listing, secrets?: string[]): RoomCard | null {
     photoUrl: /^https:\/\/\S+$/i.test(listing.photoUrl.trim()) ? listing.photoUrl.trim() : "",
     note: note.length > 140 ? `${note.slice(0, 137)}…` : note,
   };
+}
+
+export function parseContract(text: string): ContractChoice | null {
+  const s = text.trim().toLowerCase();
+  if (!s) return null;
+  if (/6[\s-]*months?|6\s*เดือน|၆\s*လ|หกเดือน/.test(s)) return "6m";
+  if (/1[\s-]*years?|one year|1\s*ปี|၁\s*နှစ်|หนึ่งปี/.test(s)) return "1y";
+  return null;
 }
 
 export function parseBudget(text: string): number | null {
@@ -319,6 +337,8 @@ export function describeQuery(query: SearchQuery): string {
   if (query.area) bits.push(query.area);
   if (query.roomType && query.roomType !== "any") bits.push(query.roomType.toUpperCase());
   if (query.pets) bits.push("pet-friendly");
+  if (query.contract === "1y") bits.push("1 year");
+  if (query.contract === "6m") bits.push("6 months");
   if (query.budget != null && query.budget < 900000) bits.push(`up to ฿${query.budget.toLocaleString("en-US")}`);
   return bits.join(", ") || "that request";
 }

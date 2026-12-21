@@ -78,7 +78,11 @@ describe("customer bot", () => {
     assert.match(textOf(budget), /highest monthly rent/i);
     const type = await engine.handle(inbound("u5", { text: "40k" }));
     assert.match(textOf(type), /room type/i);
-    const found = await engine.handle(inbound("u5", { text: "2BR" }));
+    const contract = await engine.handle(inbound("u5", { text: "2BR" }));
+    assert.match(textOf(contract), /contract length/i);
+    assert.match(JSON.stringify(contract.messages), /action=contract&len=1y/);
+    assert.match(JSON.stringify(contract.messages), /action=contract&len=6m/);
+    const found = await engine.handle(inbound("u5", { type: "postback", postbackData: "action=contract&len=1y" }));
     assert.match(JSON.stringify(found.messages), /Waterford Park/);
     assert.equal(JSON.stringify(found.messages).includes("Noble Form"), false);
   });
@@ -278,6 +282,33 @@ describe("customer bot", () => {
     assert.match(JSON.stringify(button.messages), /Pet-friendly/);
   });
 
+  it("asks 1 year or 6 months, prefers short-lease remarks, and skips the profile question", async () => {
+    const { engine, store } = testContext();
+    await chooseLanguage(engine, "term");
+    await engine.handle(inbound("term", { type: "postback", postbackData: "action=find" }));
+    await engine.handle(inbound("term", { text: "Thong Lo" }));
+    await engine.handle(inbound("term", { text: "40k" }));
+    const asked = await engine.handle(inbound("term", { text: "2BR" }));
+    const askedBlob = JSON.stringify(asked.messages);
+    assert.match(textOf(asked), /contract length/i);
+    assert.match(askedBlob, /1 Year/);
+    assert.match(askedBlob, /6 Months/);
+    const six = await engine.handle(inbound("term", { text: "6 months" }));
+    assert.match(textOf(six), /1-year lease/i);
+    assert.equal(store.getChat("term")?.profile.contractLength, "6 Months");
+    assert.equal(store.getChat("term")?.lastSearch?.contract, "6m");
+    await engine.handle(inbound("term", { type: "postback", postbackData: "action=viewing&room=BKKN-32000" }));
+    await engine.handle(inbound("term", { text: "Saturday 11:00" }));
+    const answers = ["Aung", "Burmese", "29", "Work", "Male", "2", "Couple", "No", "Designer", "Studio M", "No pets", "1 Feb 2027"];
+    let last = await engine.handle(inbound("term", { text: answers[0] }));
+    for (const answer of answers.slice(1)) last = await engine.handle(inbound("term", { text: answer }));
+    assert.match(textOf(last), /phone number/i);
+    assert.equal(textOf(last).includes("How long do you want the contract"), false);
+    const done = await engine.handle(inbound("term", { text: "0812345678" }));
+    assert.match(textOf(done), /sent your viewing request/i);
+    assert.equal(store.getChat("term")?.profile.contractLength, "6 Months");
+  });
+
   it("starts the room finder after Hello then English and never says please wait", async () => {
     const { engine } = testContext();
     const hello = await engine.handle(inbound("greet", { text: "Hello" }));
@@ -309,7 +340,9 @@ describe("customer bot", () => {
     }
     await engine.handle(inbound("finder", { text: "Phrom Phong" }));
     await engine.handle(inbound("finder", { text: "20000" }));
-    const rooms = await engine.handle(inbound("finder", { text: "1BR" }));
+    const contract = await engine.handle(inbound("finder", { text: "1BR" }));
+    assert.match(textOf(contract), /contract length/i);
+    const rooms = await engine.handle(inbound("finder", { type: "postback", postbackData: "action=contract&len=1y" }));
     const blob = JSON.stringify(rooms.messages);
     assert.match(blob, /Quintara Phume/);
     assert.match(blob, /19000/);

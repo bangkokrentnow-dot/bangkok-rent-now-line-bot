@@ -9,6 +9,7 @@ import {
   matchRoomQuery,
   mentionsPets,
   parseBudget,
+  parseContract,
   parseRoomType,
   parseSearch,
   roomsAboveBudget,
@@ -39,6 +40,7 @@ import type {
   AlertType,
   Channel,
   ChatRecord,
+  ContractChoice,
   Flow,
   HandleResult,
   Inbound,
@@ -412,6 +414,12 @@ export class BotEngine {
       await this.choosePets(chat, messages, alerts);
       return true;
     }
+    if (action === "contract") {
+      const choice = params.get("len") === "6m" ? "6m" : params.get("len") === "1y" ? "1y" : null;
+      if (!choice) return false;
+      await this.captureContract(chat, choice, messages, alerts);
+      return true;
+    }
     if (action === "more_budget") {
       await this.moreBudget(chat, messages, alerts);
       return true;
@@ -441,6 +449,7 @@ export class BotEngine {
   private async startRoomFinder(chat: ChatRecord, messages: OutMessage[], welcome: boolean): Promise<void> {
     chat.flow = "find_area";
     chat.draft.area = undefined;
+    chat.draft.contract = undefined;
     chat.lastSearch = null;
     const question = await this.areaQuestion(chat);
     if (welcome && question.type === "text") question.text = t(chat.language, "welcome_find");
@@ -485,7 +494,7 @@ export class BotEngine {
     alerts: Alert[],
   ): Promise<void> {
     const flow = chat.flow as Flow;
-    if ((flow === "find_area" || flow === "find_budget" || flow === "find_type") && input.type === "image") {
+    if ((flow === "find_area" || flow === "find_budget" || flow === "find_type" || flow === "find_contract") && input.type === "image") {
       await this.loosePhoto(chat, input, messages, alerts);
       return;
     }
@@ -521,6 +530,12 @@ export class BotEngine {
       }
       if (!roomType) return void messages.push(this.typeQuestion(chat));
       await this.captureType(chat, roomType, messages, alerts);
+      return;
+    }
+    if (flow === "find_contract") {
+      const choice = parseContract(text);
+      if (!choice) return void messages.push(this.contractQuestion(chat));
+      await this.captureContract(chat, choice, messages, alerts);
       return;
     }
     if (flow === "viewing_room") {
@@ -649,10 +664,16 @@ export class BotEngine {
     chat.draft.budget = String(budget);
     const roomType = chat.lastSearch?.roomType;
     if (roomType && chat.flow !== "find_budget") {
+      const contract = chat.draft.contract || chat.lastSearch?.contract;
+      if (!contract) {
+        chat.flow = "find_contract";
+        messages.push(this.contractQuestion(chat));
+        return;
+      }
       chat.flow = null;
       await this.executeSearch(
         chat,
-        { area: chat.draft.area || chat.lastSearch?.area, budget, roomType, pets: this.wantsPets(chat) },
+        { area: chat.draft.area || chat.lastSearch?.area, budget, roomType, pets: this.wantsPets(chat), contract },
         messages,
         alerts,
       );
@@ -669,10 +690,48 @@ export class BotEngine {
     alerts: Alert[],
   ): Promise<void> {
     chat.draft.roomType = roomType;
+    const contract = chat.draft.contract || chat.lastSearch?.contract;
+    if (!contract) {
+      chat.flow = "find_contract";
+      messages.push(this.contractQuestion(chat));
+      return;
+    }
     const budget = chat.draft.budget ? Number(chat.draft.budget) : chat.lastSearch?.budget;
     const area = chat.draft.area ?? chat.lastSearch?.area;
     chat.flow = null;
-    await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat) }, messages, alerts);
+    await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat), contract }, messages, alerts);
+  }
+
+  private async captureContract(
+    chat: ChatRecord,
+    contract: ContractChoice,
+    messages: OutMessage[],
+    alerts: Alert[],
+  ): Promise<void> {
+    chat.draft.contract = contract;
+    chat.profile.contractLength = contract === "6m" ? "6 Months" : "1 Year";
+    const budget = chat.draft.budget ? Number(chat.draft.budget) : chat.lastSearch?.budget;
+    const area = chat.draft.area ?? chat.lastSearch?.area;
+    const roomType = (chat.draft.roomType || chat.lastSearch?.roomType || "any") as RoomTypeChoice;
+    chat.flow = null;
+    await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat), contract }, messages, alerts);
+  }
+
+  private searchIntro(chat: ChatRecord, query: SearchQuery, widened: boolean): string {
+    const intro = t(chat.language, widened ? "find_pets_other" : "find_intro");
+    if (query.contract !== "6m") return intro;
+    return `${intro}\n\n${t(chat.language, "find_six_month")}`;
+  }
+
+  private contractQuestion(chat: ChatRecord): OutMessage {
+    return {
+      type: "text",
+      text: t(chat.language, "find_contract"),
+      quickReplies: [
+        this.qr(chat, "contract_1y", {}, "action=contract&len=1y"),
+        this.qr(chat, "contract_6m", {}, "action=contract&len=6m"),
+      ],
+    };
   }
 
   private wantsPets(chat: ChatRecord): boolean {
@@ -742,7 +801,7 @@ export class BotEngine {
       });
       return;
     }
-    const intro = t(chat.language, result.widened ? "find_pets_other" : "find_intro");
+    const intro = this.searchIntro(chat, query, Boolean(result.widened));
     messages.push({ type: "text", text: intro });
     this.pushCards(messages, result.shown, inventory.rooms, intro, this.resultReplies(chat));
   }
@@ -811,13 +870,20 @@ export class BotEngine {
   }
 
   private beginProfile(chat: ChatRecord, messages: OutMessage[]): void {
+    const contractLength = chat.profile.contractLength;
     chat.flow = "viewing_profile";
     chat.profile = {};
+    if (contractLength) chat.profile.contractLength = contractLength;
     chat.profileStartedAt = this.now().toISOString();
     chat.profileAlerted = false;
-    chat.draft.profileField = "customerName";
+    chat.draft.profileField = this.nextEmptyProfileField(chat);
     delete chat.draft.phoneRetried;
     messages.push(this.profileQuestion(chat));
+  }
+
+  private nextEmptyProfileField(chat: ChatRecord, after?: ProfileField): ProfileField {
+    const start = after ? PROFILE_FIELDS.indexOf(after) + 1 : 0;
+    return PROFILE_FIELDS.slice(start).find((field) => !chat.profile[field]) || "phone";
   }
 
   private async captureProfile(chat: ChatRecord, text: string, messages: OutMessage[], alerts: Alert[]): Promise<void> {
@@ -828,9 +894,8 @@ export class BotEngine {
       return;
     }
     chat.profile[field] = text;
-    const index = PROFILE_FIELDS.indexOf(field);
-    const next = PROFILE_FIELDS[index + 1];
-    if (next) {
+    const next = this.nextEmptyProfileField(chat, field);
+    if (!chat.profile[next]) {
       chat.draft.profileField = next;
       messages.push(this.profileQuestion(chat));
       return;

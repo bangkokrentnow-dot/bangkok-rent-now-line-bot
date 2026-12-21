@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildSampleListings } from "../src/listings/sample.js";
-import { customerVisible, mentionsPets, parseSearch, searchRooms, toCard, visibilityOf } from "../src/listings/search.js";
+import { customerVisible, mentionsPets, parseSearch, prefersShortLease, searchRooms, toCard, visibilityOf } from "../src/listings/search.js";
 import {
   ListingsService,
   isPetFriendlyListing,
@@ -242,6 +242,32 @@ describe("listing rules", () => {
     const elsewhere = searchRooms(joined, { area: "Thong Lo", budget: 20000, pets: true }, now);
     assert.equal(elsewhere.widened, true);
     assert.deepEqual(elsewhere.shown.map((room) => room.code), ["PET-1"]);
+  });
+
+  it("asks the search to put 6-month remarks ahead of newer 1-year rooms", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const newer = room({
+      code: "NEW",
+      price: 20000,
+      condoName: "New Thong Lo",
+      station: "BTS Thong Lo",
+      postedAt: new Date(now.getTime() - 1 * day).toISOString(),
+      remark: "Standard lease.",
+    });
+    const shorter = room({
+      code: "SHORT",
+      price: 22000,
+      condoName: "Short Thong Lo",
+      station: "BTS Thong Lo",
+      postedAt: new Date(now.getTime() - 10 * day).toISOString(),
+      remark: "6-month lease available",
+    });
+    assert.equal(prefersShortLease(shorter), true);
+    assert.equal(prefersShortLease(newer), false);
+    const six = searchRooms([newer, shorter], { area: "Thong Lo", budget: 30000, contract: "6m" }, now);
+    assert.deepEqual(six.shown.map((item) => item.code), ["SHORT", "NEW"]);
+    const year = searchRooms([newer, shorter], { area: "Thong Lo", budget: 30000, contract: "1y" }, now);
+    assert.deepEqual(year.shown.map((item) => item.code), ["NEW", "SHORT"]);
   });
 
   it("keeps Sheet1 rooms when Search Index fails", async () => {

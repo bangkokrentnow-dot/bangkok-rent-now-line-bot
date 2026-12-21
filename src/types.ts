@@ -27,6 +27,7 @@ export type Flow =
   | "find_area"
   | "find_budget"
   | "find_type"
+  | "find_contract"
   | "viewing_room"
   | "viewing_time"
   | "viewing_profile"
@@ -97,11 +98,14 @@ export type OutMessage =
   | { type: "text"; text: string; quickReplies?: QuickReply[] }
   | { type: "cards"; altText: string; cards: RoomCard[]; quickReplies?: QuickReply[] };
 
+export type ContractChoice = "1y" | "6m";
+
 export type SearchQuery = {
   area?: string;
   budget?: number;
   roomType?: RoomTypeChoice;
   pets?: boolean;
+  contract?: ContractChoice;
 };
 
 export type Draft = {
@@ -109,6 +113,7 @@ export type Draft = {
   budget?: string;
   roomType?: string;
   pets?: string;
+  contract?: ContractChoice;
   roomCode?: string;
   times?: string;
   pendingText?: string;
