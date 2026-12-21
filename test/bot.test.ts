@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import { createApp } from "../src/app.js";
 import { createCeoClient } from "../src/ceo.js";
@@ -200,7 +201,7 @@ Phone number : 0812345678`;
       assert.equal(JSON.stringify(done.messages).includes("0812345678"), false);
       const post = calls.find((call) => call.url === "https://ceo.example/hook");
       assert.ok(post);
-      assert.equal(headerValue(post.headers, "authorization"), "Bearer ceo-secret");
+      assertBrnSignature(post.headers, post.body, "ceo-secret");
       assert.equal(headerValue(post.headers, "content-type"), "application/json");
       const body = JSON.parse(post.body) as {
         eventType: string;
@@ -645,7 +646,7 @@ Phone number : 0812345678`,
     assert.match(alert.body, /I'll confirm the deposit with the team/);
     const post = calls.find((call) => call.url === "https://ceo.example/hook");
     assert.ok(post);
-    assert.equal(headerValue(post.headers, "authorization"), "Bearer ceo-secret");
+    assertBrnSignature(post.headers, post.body, "ceo-secret");
     assert.equal(headerValue(post.headers, "content-type"), "application/json");
     assert.deepEqual(JSON.parse(post.body), {
       event: "ai_unsure",
@@ -699,6 +700,17 @@ Phone number : 0812345678`,
     assert.match(engine.problems.join("\n"), /CEO bot webhook failed \(502\)/);
   });
 });
+
+function assertBrnSignature(headers: HeadersInit | undefined, rawBody: string, secret: string) {
+  const header = headerValue(headers, "x-brn-signature");
+  const match = /^t=(\d+),v1=([a-f0-9]{64})$/.exec(header);
+  assert.ok(match, header);
+  const t = Number(match[1]);
+  assert.ok(Math.abs(Math.floor(Date.now() / 1000) - t) <= 5);
+  const digest = createHmac("sha256", secret).update(`${t}.${rawBody}`).digest("hex");
+  assert.equal(match[2], digest);
+  assert.equal(headerValue(headers, "authorization"), "");
+}
 
 function headerValue(headers: HeadersInit | undefined, name: string): string {
   if (!headers) return "";

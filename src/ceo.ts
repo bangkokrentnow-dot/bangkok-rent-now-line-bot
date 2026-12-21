@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { CustomerDetails } from "./customerDetails.js";
 import type { AppEnv, Lang } from "./types.js";
 
@@ -36,13 +37,19 @@ export type CeoClient = {
 };
 
 export function createCeoClient(env: AppEnv, fetchImpl: FetchLike): CeoClient {
-  async function post(body: unknown): Promise<Response> {
+  async function post(payload: unknown): Promise<Response> {
+    const rawBody = JSON.stringify(payload);
     const headers: Record<string, string> = { "content-type": "application/json" };
-    if (env.CEO_BOT_WEBHOOK_SECRET) headers.authorization = `Bearer ${env.CEO_BOT_WEBHOOK_SECRET}`;
+    const secret = env.CEO_BOT_WEBHOOK_SECRET || "";
+    if (secret) {
+      const t = Math.floor(Date.now() / 1000);
+      const v1 = createHmac("sha256", secret).update(`${t}.${rawBody}`).digest("hex");
+      headers["x-brn-signature"] = `t=${t},v1=${v1}`;
+    }
     return fetchImpl(env.CEO_BOT_WEBHOOK_URL || "", {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
+      body: rawBody,
     });
   }
 
