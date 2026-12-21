@@ -339,6 +339,43 @@ describe("customer bot", () => {
     assert.match(textOf(onNut), /highest monthly rent/i);
   });
 
+  it("shows nearby stops in the zone before a higher budget", async () => {
+    const posted = "2026-12-18T00:00:00.000Z";
+    const link = "https://facebook.com/p/1";
+    const base = {
+      layout: "1BR 1BA",
+      sqm: "30",
+      ownerAgent: "Owner",
+      status: "Available",
+      myPostLink: link,
+      originalLink: "",
+      contact: "",
+      remark: "",
+      video: "",
+      photoUrl: "",
+      sourceKey: "",
+      rentedDate: "",
+      postedAt: posted,
+    } satisfies Partial<Listing>;
+    const rooms: Listing[] = [
+      { ...base, code: "PUN", condoName: "Punnawithi High", price: 16500, station: "BTS Punnawithi", sourceKey: "PUN" },
+      { ...base, code: "NUT", condoName: "On Nut Room", price: 14000, station: "BTS On Nut", sourceKey: "NUT" },
+    ];
+    const { engine } = testContext({ inventory: { rooms, source: "sample", configured: false } });
+    await chooseLanguage(engine, "near");
+    await engine.handle(inbound("near", { type: "postback", postbackData: `action=area&value=${encodeURIComponent("Bang Na / On Nut")}` }));
+    await engine.handle(inbound("near", { type: "postback", postbackData: "action=station&value=Punnawithi" }));
+    await engine.handle(inbound("near", { text: "15000" }));
+    await engine.handle(inbound("near", { text: "1BR" }));
+    const found = await engine.handle(inbound("near", { type: "postback", postbackData: "action=contract&len=1y" }));
+    const blob = JSON.stringify(found.messages);
+    assert.match(blob, /don't have a posted room at Punnawithi/i);
+    assert.match(blob, /Bang Na \/ On Nut/);
+    assert.match(blob, /On Nut Room/);
+    assert.equal(/starts from/i.test(blob), false);
+    assert.equal(blob.includes("Punnawithi High"), false);
+  });
+
   it("starts the room finder after Hello then English and never says please wait", async () => {
     const { engine } = testContext();
     const hello = await engine.handle(inbound("greet", { text: "Hello" }));

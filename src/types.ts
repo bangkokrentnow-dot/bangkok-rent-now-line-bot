@@ -109,6 +109,8 @@ export type SearchQuery = {
   roomType?: RoomTypeChoice;
   pets?: boolean;
   contract?: ContractChoice;
+  /** Parent zone chosen before a station, when the customer used the zone buttons. */
+  zone?: string;
 };
 
 export type Draft = {

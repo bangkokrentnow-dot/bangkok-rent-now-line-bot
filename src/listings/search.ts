@@ -350,44 +350,248 @@ export type SearchResult = {
   shown: Listing[];
   floorPrice?: number;
   floorRooms?: Listing[];
-  /** Pet filter matched other fresh rooms outside the exact area or budget. */
+  /** Pet filter or a nearby-station fallback, not an exact station hit. */
   widened?: boolean;
+  /** Shown rooms are from stops near the chosen station. */
+  nearby?: boolean;
+  stationLabel?: string;
+  zoneLabel?: string;
+  nearbyStops?: string[];
 };
+
+/** Real line order. A station's nearby fallback is two stops either side. */
+const LINES: string[][] = [
+  [
+    "saphan khwai",
+    "ari",
+    "sanam pao",
+    "victory monument",
+    "phaya thai",
+    "ratchathewi",
+    "siam",
+    "chit lom",
+    "phloen chit",
+    "nana",
+    "asok",
+    "phrom phong",
+    "thong lo",
+    "ekkamai",
+    "phra khanong",
+    "on nut",
+    "bang chak",
+    "punnawithi",
+    "udom suk",
+    "bang na",
+    "bearing",
+  ],
+  [
+    "national stadium",
+    "siam",
+    "ratchadamri",
+    "sala daeng",
+    "chong nonsi",
+    "saint louis",
+    "surasak",
+    "saphan taksin",
+    "krung thon buri",
+    "wongwian yai",
+  ],
+  [
+    "ladprao",
+    "ratchadaphisek",
+    "sutthisan",
+    "huai khwang",
+    "cultural centre",
+    "phra ram 9",
+    "phetchaburi",
+    "sukhumvit",
+    "queen sirikit",
+    "khlong toei",
+    "lumphini",
+    "silom",
+    "sam yan",
+  ],
+];
+
+const ZONE_LOOKUP = ["bang na on nut", "rama 9", "sathorn silom", "ratchada huai khwang", "ari phaya thai", "sukhumvit"];
+
+const STOP_LABELS: Record<string, string> = {
+  "bang chak": "Bang Chak",
+  "udom suk": "Udom Suk",
+  "on nut": "On Nut",
+  "bang na": "Bang Na",
+  punnawithi: "Punnawithi",
+  "phra khanong": "Phra Khanong",
+  "phra ram 9": "MRT Phra Ram 9",
+  asok: "Asok",
+  "thong lo": "Thong Lo",
+  ekkamai: "Ekkamai",
+  "chong nonsi": "Chong Nonsi",
+};
+
+function lineIdFor(group: string[]): string | null {
+  for (const alias of group) {
+    if (LINES.some((line) => line.includes(alias))) return alias;
+  }
+  return null;
+}
+
+export function canonicalStop(areaRaw: string | undefined): string | null {
+  const area = norm(areaRaw || "");
+  if (!area || isBroadZone(area)) return null;
+  let bestId = "";
+  let bestLen = 0;
+  const consider = (id: string, alias: string) => {
+    if (!containsAlias(area, alias) && area !== alias) return;
+    const len = [...alias].length;
+    if (len > bestLen) {
+      bestId = id;
+      bestLen = len;
+    }
+  };
+  for (const group of PLACE_ALIASES) {
+    const id = lineIdFor(group);
+    if (!id) continue;
+    for (const alias of group) consider(id, alias);
+  }
+  for (const line of LINES) {
+    for (const id of line) consider(id, id);
+  }
+  return bestId || null;
+}
+
+function listingStop(listing: Listing): string | null {
+  return canonicalStop(listing.station) || canonicalStop(listing.area) || canonicalStop(listing.location);
+}
+
+function nearbyStops(stationId: string, radius = 2): { id: string; distance: number }[] {
+  const found = new Map<string, number>();
+  for (const line of LINES) {
+    const index = line.indexOf(stationId);
+    if (index < 0) continue;
+    for (let distance = 1; distance <= radius; distance += 1) {
+      for (const at of [index - distance, index + distance]) {
+        if (at < 0 || at >= line.length) continue;
+        const id = line[at];
+        const previous = found.get(id);
+        if (previous == null || distance < previous) found.set(id, distance);
+      }
+    }
+  }
+  return [...found.entries()]
+    .map(([id, distance]) => ({ id, distance }))
+    .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
+}
+
+function parentZoneKey(stationId: string, preferred?: string): string | null {
+  const preferredKey = norm(preferred || "");
+  const includes = (key: string) => phrasesForZone(key).includes(stationId);
+  if (preferredKey && ZONE_STATIONS[preferredKey] && includes(preferredKey)) return preferredKey;
+  return ZONE_LOOKUP.find((key) => includes(key)) ?? null;
+}
+
+function zoneLabel(key: string): string {
+  return AREA_ZONE_BUTTONS.find((zone) => norm(zone.query) === key)?.label || key;
+}
+
+function stopLabel(id: string): string {
+  return STOP_LABELS[id] || id;
+}
+
+function withinBudget(rooms: Listing[], budget?: number): Listing[] {
+  if (budget == null) return rooms;
+  return rooms.filter((room) => (room.price ?? 0) <= budget);
+}
+
+function lowBudget(pool: Listing[], budget: number, contract?: ContractChoice): SearchResult | null {
+  if (!pool.length) return null;
+  const floorPrice = Math.min(...pool.map((room) => room.price ?? Number.POSITIVE_INFINITY));
+  if (!Number.isFinite(floorPrice) || floorPrice <= budget) return null;
+  return {
+    kind: "low_budget",
+    shown: [],
+    floorPrice,
+    floorRooms: sortMatches(
+      pool.filter((room) => room.price === floorPrice),
+      floorPrice,
+      contract,
+    ).slice(0, 3),
+  };
+}
 
 export function searchRooms(all: Listing[], query: SearchQuery, now: Date): SearchResult {
   const visible = all.filter((room) => customerVisible(room, now));
-  const pool = visible.filter(
-    (room) => matchesArea(room, query.area) && matchesType(room, query.roomType) && matchesPets(room, query.pets),
-  );
-  if (query.pets) {
-    const within = query.budget != null ? pool.filter((room) => (room.price ?? 0) <= query.budget!) : pool;
-    if (within.length) return { kind: "results", shown: sortMatches(within, query.budget, query.contract).slice(0, 3) };
-    const others = sortMatches(
-      visible.filter((room) => room.petFriendly === true),
-      query.budget,
-      query.contract,
-    ).slice(0, 3);
-    if (others.length) return { kind: "results", shown: others, widened: true };
-    return { kind: "none", shown: [] };
+  const typed = visible.filter((room) => matchesType(room, query.roomType) && matchesPets(room, query.pets));
+  const stopId = query.area && !isBroadZone(query.area) ? canonicalStop(query.area) : null;
+  const exact = typed.filter((room) => matchesArea(room, query.area));
+  const withinExact = withinBudget(exact, query.budget);
+  if (withinExact.length) {
+    return { kind: "results", shown: sortMatches(withinExact, query.budget, query.contract).slice(0, 3) };
+  }
+  if (stopId && query.budget != null) {
+    const near = nearbyStops(stopId);
+    const nearIds = new Map(near.map((stop) => [stop.id, stop.distance]));
+    const nearbyRooms = typed
+      .map((room) => {
+        const id = listingStop(room);
+        const distance = id ? nearIds.get(id) : undefined;
+        return distance ? { room, distance, id } : null;
+      })
+      .filter((item): item is { room: Listing; distance: number; id: string } => Boolean(item))
+      .filter((item) => (item.room.price ?? 0) <= query.budget!);
+    if (nearbyRooms.length) {
+      nearbyRooms.sort((a, b) => {
+        if (a.distance !== b.distance) return a.distance - b.distance;
+        if (query.contract === "6m") {
+          const preferred = Number(prefersShortLease(b.room)) - Number(prefersShortLease(a.room));
+          if (preferred !== 0) return preferred;
+        }
+        const byDate = postedStamp(b.room) - postedStamp(a.room);
+        if (byDate !== 0) return byDate;
+        return (a.room.price ?? 0) - (b.room.price ?? 0);
+      });
+      const ordered = nearbyRooms.map((item) => item.room).slice(0, 3);
+      const stops: string[] = [];
+      for (const item of nearbyRooms) {
+        const label = stopLabel(item.id);
+        if (!stops.includes(label)) stops.push(label);
+        if (stops.length === 3) break;
+      }
+      const zoneKey = parentZoneKey(stopId, query.zone);
+      return {
+        kind: "results",
+        shown: ordered,
+        widened: true,
+        nearby: true,
+        stationLabel: query.area,
+        zoneLabel: zoneKey ? zoneLabel(zoneKey) : "",
+        nearbyStops: stops,
+      };
+    }
+    const zoneKey = parentZoneKey(stopId, query.zone);
+    if (zoneKey) {
+      const zoneRooms = typed.filter((room) => matchesArea(room, zoneKey) && listingStop(room) !== stopId);
+      const zoneWithin = withinBudget(zoneRooms, query.budget);
+      if (zoneWithin.length) {
+        return {
+          kind: "results",
+          shown: sortMatches(zoneWithin, query.budget, query.contract).slice(0, 3),
+          widened: true,
+          nearby: true,
+          stationLabel: query.area,
+          zoneLabel: zoneLabel(zoneKey),
+          nearbyStops: [],
+        };
+      }
+      return lowBudget(typed.filter((room) => matchesArea(room, zoneKey) || listingStop(room) === stopId), query.budget, query.contract) || { kind: "none", shown: [] };
+    }
+    return lowBudget(exact, query.budget, query.contract) || { kind: "none", shown: [] };
   }
   if (query.budget != null) {
-    const within = pool.filter((room) => (room.price ?? 0) <= query.budget!);
-    if (within.length) {
-      return { kind: "results", shown: sortMatches(within, query.budget, query.contract).slice(0, 3) };
-    }
-    if (pool.length) {
-      const floorPrice = Math.min(...pool.map((room) => room.price ?? Number.POSITIVE_INFINITY));
-      const floorRooms = sortMatches(
-        pool.filter((room) => room.price === floorPrice),
-        floorPrice,
-        query.contract,
-      ).slice(0, 3);
-      return { kind: "low_budget", shown: [], floorPrice, floorRooms };
-    }
-    return { kind: "none", shown: [] };
+    return lowBudget(exact, query.budget, query.contract) || { kind: "none", shown: [] };
   }
-  if (!pool.length) return { kind: "none", shown: [] };
-  return { kind: "results", shown: sortMatches(pool, undefined, query.contract).slice(0, 3) };
+  if (!exact.length) return { kind: "none", shown: [] };
+  return { kind: "results", shown: sortMatches(exact, undefined, query.contract).slice(0, 3) };
 }
 
 export function roomsAboveBudget(

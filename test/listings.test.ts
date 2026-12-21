@@ -90,7 +90,8 @@ describe("listing rules", () => {
     const phrom = searchRooms(rooms, { area: "Phrom Phong", budget: 20000, roomType: "1br" }, now);
     assert.deepEqual(phrom.shown.map((room) => room.code), ["BKKN-19000"]);
     const asoke = searchRooms(rooms, { area: "Asoke", budget: 20000, roomType: "1br" }, now);
-    assert.equal(asoke.shown.some((room) => room.code === "BKKN-19000"), false);
+    assert.equal(asoke.nearby, true);
+    assert.equal(asoke.shown.some((room) => room.code === "BKKN-19000"), true);
     const low = searchRooms(rooms, { budget: 5000, roomType: "studio" }, now);
     assert.equal(low.kind, "low_budget");
     assert.equal(low.floorPrice, 11000);
@@ -387,6 +388,36 @@ describe("listing rules", () => {
         assert.equal([...t(lang, key)].length <= 20, true, `${lang} ${key}`);
       }
     }
+  });
+
+  it("falls back to the two closest stops before a higher budget", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const at = (daysAgo: number) => new Date(now.getTime() - daysAgo * day).toISOString();
+    const rooms = [
+      room({ code: "PUN", price: 16500, condoName: "Punnawithi High", station: "BTS Punnawithi", postedAt: at(1) }),
+      room({ code: "UDOM", price: 14800, condoName: "Udom Suk Room", station: "BTS Udom Suk", postedAt: at(1) }),
+      room({ code: "CHAK", price: 14000, condoName: "Bang Chak Room", station: "BTS Bang Chak", postedAt: at(8) }),
+      room({ code: "NUT", price: 13000, condoName: "On Nut Room", station: "BTS On Nut", postedAt: at(0) }),
+      room({ code: "BNA", price: 12000, condoName: "Bang Na Room", station: "BTS Bang Na", postedAt: at(2) }),
+      room({ code: "KHA", price: 11000, condoName: "Aspire Sukhumvit-Rama 4", station: "BTS Phra Khanong", postedAt: at(0) }),
+    ];
+    const nearby = searchRooms(rooms, { area: "Punnawithi", budget: 15000, roomType: "1br" }, now);
+    assert.equal(nearby.nearby, true);
+    assert.deepEqual(nearby.shown.map((item) => item.code), ["UDOM", "CHAK", "NUT"]);
+    assert.equal(nearby.zoneLabel, "Bang Na / On Nut");
+    assert.equal(nearby.shown.some((item) => item.code === "KHA" || item.code === "PUN"), false);
+    const exact = room({ code: "PUNOK", price: 14000, condoName: "Punnawithi Fit", station: "BTS Punnawithi", postedAt: at(4) });
+    const only = searchRooms([exact, ...rooms], { area: "Punnawithi", budget: 15000, roomType: "1br" }, now);
+    assert.deepEqual(only.shown.map((item) => item.code), ["PUNOK"]);
+    assert.equal(only.nearby, undefined);
+    const ram = room({ code: "RAM", price: 20000, condoName: "TC Green", station: "MRT Phra Ram 9", postedAt: at(1) });
+    const aspire = room({ code: "ASP", price: 10000, condoName: "Aspire Sukhumvit-Rama 4", station: "BTS Phra Khanong", postedAt: at(1) });
+    const rama4 = room({ code: "R4", price: 9000, condoName: "Rama 4 House", station: "Rama IV", postedAt: at(1) });
+    const far = searchRooms([ram, aspire, rama4], { area: "MRT Phra Ram 9", budget: 15000, roomType: "1br" }, now);
+    assert.equal(far.kind, "low_budget");
+    assert.equal(far.floorPrice, 20000);
+    assert.equal(JSON.stringify(far).includes("Aspire"), false);
+    assert.equal(JSON.stringify(far).includes("Rama 4 House"), false);
   });
 
   it("offers the broad area zones before individual stations", () => {

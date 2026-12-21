@@ -18,6 +18,7 @@ import {
   searchRooms,
   similarRooms,
   toCard,
+  type SearchResult,
 } from "./listings/search.js";
 import {
   isAnyArea,
@@ -764,8 +765,14 @@ export class BotEngine {
     await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat), contract }, messages, alerts);
   }
 
-  private searchIntro(chat: ChatRecord, query: SearchQuery, widened: boolean): string {
-    const intro = t(chat.language, widened ? "find_pets_other" : "find_intro");
+  private searchIntro(chat: ChatRecord, query: SearchQuery, result: SearchResult): string {
+    const intro = result.nearby
+      ? t(chat.language, result.nearbyStops?.length ? "find_nearby" : "find_nearby_zone", {
+          station: result.stationLabel || query.area || "",
+          zone: result.zoneLabel || "",
+          stops: (result.nearbyStops || []).join(", "),
+        })
+      : t(chat.language, result.widened ? "find_pets_other" : "find_intro");
     if (query.contract !== "6m") return intro;
     return `${intro}\n\n${t(chat.language, "find_six_month")}`;
   }
@@ -830,8 +837,9 @@ export class BotEngine {
       messages.push(this.say(chat, "sheet_down"));
       return;
     }
-    chat.lastSearch = query;
-    const result = searchRooms(inventory.rooms, query, this.now());
+    const searchQuery = { ...query, zone: query.zone || chat.draft.zone };
+    chat.lastSearch = searchQuery;
+    const result = searchRooms(inventory.rooms, searchQuery, this.now());
     if (result.kind === "low_budget" && result.floorPrice != null) {
       alerts.push(
         await this.makeAlert(chat, "LOW BUDGET", "Budget below the list", `${describeQuery(query)}\nStarts from ${baht(result.floorPrice)}`, {
@@ -862,7 +870,7 @@ export class BotEngine {
       });
       return;
     }
-    const intro = this.searchIntro(chat, query, Boolean(result.widened));
+    const intro = this.searchIntro(chat, searchQuery, result);
     messages.push({ type: "text", text: intro });
     this.pushCards(messages, result.shown, inventory.rooms, intro, this.resultReplies(chat));
   }
