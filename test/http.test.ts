@@ -22,6 +22,13 @@ describe("http app", () => {
         return new Response("{}", { status: 200 });
       },
     });
+    const logs: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => {
+      const line = args.map((item) => String(item)).join(" ");
+      if (line.startsWith("[line-webhook]")) logs.push(line);
+      originalLog(...args);
+    };
     const { server, base } = await listen(app);
     try {
       const health = await fetch(`${base}/api/health`);
@@ -32,6 +39,7 @@ describe("http app", () => {
         body: "{}",
       });
       assert.equal(missing.status, 401);
+      assert.equal(logs.at(-1), "[line-webhook] signature=fail events=0 replied=0");
 
       const payload = JSON.stringify({
         events: [
@@ -57,6 +65,10 @@ describe("http app", () => {
         body: payload,
       });
       assert.equal(ok.status, 200);
+      const passed = logs.at(-1) || "";
+      assert.match(passed, /^\[line-webhook\] signature=pass events=2 replied=[1-9]\d*$/);
+      assert.equal(passed.includes("U-live"), false);
+      assert.equal(passed.includes("test-secret"), false);
       const replies = calls.filter((call) => call.url.includes("/message/reply")).map((call) => call.body).join("\n");
       assert.match(replies, /I'll reply in English/);
       assert.match(replies, /live room list isn't connected/i);
@@ -70,7 +82,9 @@ describe("http app", () => {
         body: payload.replace("Asoke", "Thong Lo"),
       });
       assert.equal(tampered.status, 401);
+      assert.equal(logs.at(-1), "[line-webhook] signature=fail events=2 replied=0");
     } finally {
+      console.log = originalLog;
       await new Promise((resolve) => server.close(resolve));
     }
   });

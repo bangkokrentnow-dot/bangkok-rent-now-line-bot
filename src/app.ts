@@ -60,6 +60,19 @@ function safeEqual(left: string, right: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+function lineEventCount(body: Buffer): number {
+  try {
+    const payload = JSON.parse(body.toString("utf8") || "{}") as { events?: unknown };
+    return Array.isArray(payload.events) ? payload.events.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function logLineWebhook(signature: "pass" | "fail", events: number, replied: number): void {
+  console.log(`[line-webhook] signature=${signature} events=${events} replied=${replied}`);
+}
+
 function asyncRoute(fn: (req: Request, res: Response) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
     fn(req, res).catch(next);
@@ -109,12 +122,15 @@ export function createApp(opts: CreateAppOptions = {}) {
     "/api/webhook/line",
     express.raw({ type: "*/*", limit: "2mb" }),
     asyncRoute(async (req, res) => {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ""));
+      const events = lineEventCount(body);
       if (!env.LINE_CHANNEL_SECRET) {
+        logLineWebhook("fail", events, 0);
         res.status(503).json({ ok: false, error: "LINE_CHANNEL_SECRET is not configured" });
         return;
       }
-      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ""));
       if (!verifyLineSignature(env.LINE_CHANNEL_SECRET, body, req.get("x-line-signature"))) {
+        logLineWebhook("fail", events, 0);
         res.status(401).json({ ok: false, error: "invalid signature" });
         return;
       }
@@ -122,11 +138,13 @@ export function createApp(opts: CreateAppOptions = {}) {
       try {
         payload = JSON.parse(body.toString("utf8") || "{}") as { events?: Record<string, unknown>[] };
       } catch {
+        logLineWebhook("pass", 0, 0);
         res.status(200).json({ ok: true, ignored: true });
         return;
       }
       const base = publicBase(req, env);
       const heroUrl = base.startsWith("https://") ? `${base}/assets/card-hero.png` : null;
+      let replied = 0;
       for (const event of payload.events || []) {
         const inbound = lineEventToInbound(event, "line");
         if (!inbound) continue;
@@ -134,16 +152,13 @@ export function createApp(opts: CreateAppOptions = {}) {
           const result = await engine.handle(inbound);
           if (inbound.replyToken && result.messages.length && env.LINE_CHANNEL_ACCESS_TOKEN) {
             const lang = result.chat?.language || "en";
+            const messages = toLineMessages(result.messages, {
+              heroUrl,
+              labels: { view: t(lang, "view_post"), book: t(lang, "book_viewing") },
+            });
             try {
-              await lineReply(
-                fetchImpl,
-                env.LINE_CHANNEL_ACCESS_TOKEN,
-                inbound.replyToken,
-                toLineMessages(result.messages, {
-                  heroUrl,
-                  labels: { view: t(lang, "view_post"), book: t(lang, "book_viewing") },
-                }),
-              );
+              await lineReply(fetchImpl, env.LINE_CHANNEL_ACCESS_TOKEN, inbound.replyToken, messages);
+              replied += messages.length;
             } catch (error) {
               console.error("LINE replyMessage failed", error);
               engine.problems.unshift(error instanceof Error ? error.message.slice(0, 240) : "LINE reply failed");
@@ -156,6 +171,7 @@ export function createApp(opts: CreateAppOptions = {}) {
           engine.problems.unshift(error instanceof Error ? error.message.slice(0, 240) : "line event failed");
         }
       }
+      logLineWebhook("pass", (payload.events || []).length, replied);
       res.status(200).json({ ok: true });
     }),
   );
