@@ -37,7 +37,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     viewing_room_bad: "I can't find that condo on the current posted list. Please send another condo name.",
     viewing_room_many: "A few posted rooms match that name. Please choose one.",
     viewing_time: "What times work for a viewing at {condo}? You can send more than one.",
-    viewing_got: "Thank you. I sent your viewing request for {condo} ({time}) to the team. They will confirm the time.",
+    viewing_details_intro: "Please copy & fill in your details below so we can confirm the viewing:",
+    viewing_details_remind: "Please fill in the customer details in the template above so we can confirm the viewing.",
+    viewing_got: "Thank you. I sent your viewing request for {condo} ({time}). The team will confirm it with the owner.",
     viewing_confirmed: "Your viewing is confirmed.\n{condo}\nTime: {time}\nMap: {map}",
     viewing_other: "The team can't do that time. What other time works for you?",
     viewing_unavailable_intro: "That room isn't available for a viewing. Here are other posted rooms that are close.",
@@ -149,7 +151,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     viewing_room_bad: "ยังไม่เจอคอนโดนี้ในรายการที่ประกาศอยู่ค่ะ ส่งชื่ออื่นมาได้เลย",
     viewing_room_many: "มีหลายห้องที่ชื่อคล้ายกัน กรุณาเลือกห้องค่ะ",
     viewing_time: "สะดวกเข้าชม {condo} วันเวลาไหนคะ ส่งมาได้มากกว่า 1 เวลา",
-    viewing_got: "ขอบคุณค่ะ ส่งคำขอเข้าชม {condo} เวลา {time} ให้ทีมแล้ว ทีมจะยืนยันเวลาอีกครั้งนะคะ",
+    viewing_details_intro: "กรุณาคัดลอกแล้วกรอกรายละเอียดด้านล่าง เพื่อให้ทีมยืนยันการเข้าชมค่ะ",
+    viewing_details_remind: "กรุณากรอกรายละเอียดในแบบฟอร์มด้านบน เพื่อให้ทีมยืนยันการเข้าชมค่ะ",
+    viewing_got: "ขอบคุณค่ะ ได้รับคำขอเข้าชม {condo} เวลา {time} แล้ว ทีมจะยืนยันกับเจ้าของห้องให้ค่ะ",
     viewing_confirmed: "ยืนยันเวลานัดเข้าชมแล้วค่ะ\n{condo}\nเวลา: {time}\nแผนที่: {map}",
     viewing_other: "ทีมไม่สะดวกเวลานั้นค่ะ สะดวกเวลาอื่นเมื่อไหร่คะ",
     viewing_unavailable_intro: "ห้องนี้ยังนัดเข้าชมไม่ได้ค่ะ นี่คือห้องที่ประกาศไว้และใกล้เคียง",
@@ -261,7 +265,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     viewing_room_bad: "အဲဒီကွန်ဒိုကို လက်ရှိကြေညာချက်ထဲမှာ မတွေ့ပါဘူး။ တခြားအမည် ပို့ပေးပါ။",
     viewing_room_many: "အမည်ဆင်တဲ့ အခန်းအချို့ ရှိပါတယ်။ တစ်ခု ရွေးပေးပါ။",
     viewing_time: "{condo} ကို ဘယ်အချိန်တွေ ကြည့်ချင်ပါသလဲ။ တစ်ခုထက်ပို ပို့နိုင်ပါတယ်။",
-    viewing_got: "ကျေးဇူးတင်ပါတယ်။ {condo} ကို {time} ကြည့်မယ့် တောင်းဆိုချက်ကို အဖွဲ့ဆီ ပို့ပြီးပါပြီ။ အချိန်ကို အတည်ပြုပေးပါမယ်။",
+    viewing_details_intro: "ကြည့်ရှုချိန် အတည်ပြုနိုင်အောင် အောက်က အချက်အလက်တွေကို ကူးပြီး ဖြည့်ပေးပါ။",
+    viewing_details_remind: "အပေါ်က ပုံစံထဲမှာ အချက်အလက်တွေ ဖြည့်ပေးပါ။ ကြည့်ရှုချိန် အတည်ပြုပေးပါမယ်။",
+    viewing_got: "ကျေးဇူးတင်ပါတယ်။ {condo} ကို {time} ကြည့်မယ့် တောင်းဆိုချက် လက်ခံရရှိပါပြီ။ အဖွဲ့က ပိုင်ရှင်နဲ့ အတည်ပြုပေးပါမယ်။",
     viewing_confirmed: "ကြည့်ရှုမယ့် အချိန် အတည်ပြုပြီးပါပြီ။\n{condo}\nအချိန်: {time}\nမြေပုံ: {map}",
     viewing_other: "အဖွဲ့က အဲဒီအချိန် မရနိုင်ပါဘူး။ တခြား ဘယ်အချိန် အဆင်ပြေပါသလဲ။",
     viewing_unavailable_intro: "အဲဒီအခန်းကို လောလောဆယ် ကြည့်လို့ မရသေးပါဘူး။ နီးစပ်တဲ့ ကြေညာထားတဲ့ အခန်းတွေပါ။",
@@ -351,7 +357,7 @@ export function t(lang: Lang | null | undefined, key: string, vars: Record<strin
 const MENU_PATTERNS: { action: string; pattern: RegExp }[] = [
   {
     action: "find",
-    pattern: /^(?:find(?:\s+a)?\s+rooms?|fine\s+rooms?|search\s+rooms?|room|ดูห้อง|หาห้อง|ค้นหาห้อง|အခန်းရှာ(?:မည်)?)[.!?]?$/i,
+    pattern: /^(?:find(?:\s+a)?\s+rooms?|fine\s+rooms?|search\s+rooms?|room|ดูห้อง|หาห้อง|ค้นหาห้อง|အခန်းရှာ(?:မည်|မယ်)?)[.!?]?$/i,
   },
   { action: "viewing", pattern: /^(book( a)? viewing|viewing|จอง(เข้า)?ชม(ห้อง)?|ချိန်းကြည့်|ကြည့်မည်)$/i },
   { action: "contact", pattern: /^(contact( agent)?|talk to (the )?team|ติดต่อ(เอเจนต์|ทีม)?|ဆက်သွယ်မည်|အေးဂျင့်)$/i },
@@ -365,6 +371,15 @@ export function menuActionFromText(text: string): string | null {
   for (const item of MENU_PATTERNS) {
     if (item.pattern.test(trimmed)) return item.action;
   }
+  return null;
+}
+
+/** Explicit room-finder phrases that also choose the session language. */
+export function languageForFindCommand(text: string): Lang | null {
+  const trimmed = text.trim().replace(/[.!?]+$/g, "").trim();
+  if (/^find a room$/i.test(trimmed)) return "en";
+  if (trimmed === "အခန်းရှာမယ်" || trimmed === "အခန်းရှာမည်") return "my";
+  if (trimmed === "หาห้อง") return "th";
   return null;
 }
 

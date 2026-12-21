@@ -1,4 +1,5 @@
-import { collectSecrets, customerSafeText, digitCount } from "./redact.js";
+import { collectSecrets, customerSafeText } from "./redact.js";
+import { CUSTOMER_DETAILS_TEMPLATE, customerDetailsLookEmpty, parseCustomerDetails, type CustomerDetails } from "./customerDetails.js";
 import {
   AREA_ZONE_BUTTONS,
   isBroadZone,
@@ -28,6 +29,7 @@ import {
   isGreeting,
   isLanguageCommand,
   isSkipPhoto,
+  languageForFindCommand,
   leaseChoiceFromText,
   menuActionFromText,
   parseLangChoice,
@@ -267,6 +269,12 @@ export class BotEngine {
     }
 
     if (!chat.language) {
+      const findLang = text ? languageForFindCommand(text) : null;
+      if (findLang) {
+        chat.language = findLang;
+        await this.startMenu(chat, "find", messages, alerts);
+        return;
+      }
       if (input.type === "image") {
         alerts.push(await this.makeAlert(chat, "PHOTO", "Customer photo", `Image ${input.imageId || ""}`.trim(), { imageId: input.imageId || "" }));
         messages.push(this.languagePrompt());
@@ -323,6 +331,8 @@ export class BotEngine {
       return;
     }
 
+    const findLang = text ? languageForFindCommand(text) : null;
+    if (findLang) chat.language = findLang;
     const menu = text ? menuActionFromText(text) : null;
     if (menu) {
       await this.startMenu(chat, menu, messages, alerts);
@@ -577,7 +587,7 @@ export class BotEngine {
     if (flow === "viewing_profile") {
       if (input.type === "image") {
         alerts.push(await this.makeAlert(chat, "PHOTO", "Photo during viewing profile", `Image ${input.imageId || ""}`.trim(), { imageId: input.imageId || "" }));
-        messages.push(this.profileQuestion(chat));
+        messages.push(this.detailsPrompt(chat));
         return;
       }
       if (!text) return void messages.push(this.say(chat, "reask"));
@@ -945,31 +955,60 @@ export class BotEngine {
     if (contractLength) chat.profile.contractLength = contractLength;
     chat.profileStartedAt = this.now().toISOString();
     chat.profileAlerted = false;
-    chat.draft.profileField = this.nextEmptyProfileField(chat);
+    delete chat.draft.profileField;
     delete chat.draft.phoneRetried;
-    messages.push(this.profileQuestion(chat));
+    delete chat.draft.detailsText;
+    messages.push(this.detailsPrompt(chat));
   }
 
-  private nextEmptyProfileField(chat: ChatRecord, after?: ProfileField): ProfileField {
-    const start = after ? PROFILE_FIELDS.indexOf(after) + 1 : 0;
-    return PROFILE_FIELDS.slice(start).find((field) => !chat.profile[field]) || "phone";
+  private detailsPrompt(chat: ChatRecord): OutMessage {
+    return { type: "text", text: `${t(chat.language, "viewing_details_intro")}\n\n${CUSTOMER_DETAILS_TEMPLATE}` };
+  }
+
+  private applyCustomerDetails(chat: ChatRecord, details: CustomerDetails, raw: string): void {
+    const contractLength = chat.profile.contractLength;
+    chat.profile.customerName = details.customerName;
+    chat.profile.nationality = details.nationality;
+    chat.profile.age = details.age;
+    chat.profile.visaType = details.visaType;
+    chat.profile.gender = details.gender;
+    chat.profile.people = details.peopleStaying;
+    chat.profile.relationship = details.relationship;
+    chat.profile.smoke = details.smoking;
+    chat.profile.career = details.career;
+    chat.profile.company = details.company;
+    chat.profile.moveIn = details.moveInDate;
+    chat.profile.phone = details.phoneNumber;
+    if (contractLength) chat.profile.contractLength = contractLength;
+    chat.draft.detailsText = raw;
+  }
+
+  private customerDetailsFrom(chat: ChatRecord): CustomerDetails {
+    return {
+      customerName: chat.profile.customerName || "",
+      nationality: chat.profile.nationality || "",
+      age: chat.profile.age || "",
+      visaType: chat.profile.visaType || "",
+      gender: chat.profile.gender || "",
+      peopleStaying: chat.profile.people || "",
+      relationship: chat.profile.relationship || "",
+      smoking: chat.profile.smoke || "",
+      career: chat.profile.career || "",
+      company: chat.profile.company || "",
+      moveInDate: chat.profile.moveIn || "",
+      phoneNumber: chat.profile.phone || "",
+    };
   }
 
   private async captureProfile(chat: ChatRecord, text: string, messages: OutMessage[], alerts: Alert[]): Promise<void> {
-    const field = chat.draft.profileField || "customerName";
-    if (field === "phone" && digitCount(text) < 8 && chat.draft.phoneRetried !== "1") {
-      chat.draft.phoneRetried = "1";
-      messages.push(this.say(chat, "phone_retry"));
+    const details = parseCustomerDetails(text);
+    if (customerDetailsLookEmpty(text, details)) {
+      messages.push(this.say(chat, "viewing_details_remind"));
       return;
     }
-    chat.profile[field] = text;
-    const next = this.nextEmptyProfileField(chat, field);
-    if (!chat.profile[next]) {
-      chat.draft.profileField = next;
-      messages.push(this.profileQuestion(chat));
-      return;
-    }
-    alerts.push(await this.raiseViewing(chat, false));
+    this.applyCustomerDetails(chat, details, text);
+    const incomplete = Object.values(details).some((value) => !value.trim());
+    alerts.push(await this.raiseViewing(chat, incomplete));
     chat.profileAlerted = true;
     chat.flow = null;
     const room = await this.roomFor(chat);
@@ -984,27 +1023,50 @@ export class BotEngine {
   private async raiseViewing(chat: ChatRecord, profileMissing: boolean): Promise<Alert> {
     const room = await this.roomFor(chat);
     const condo = room ? safeCondo(room) : chat.draft.roomCode || "Unknown room";
-    const missing = PROFILE_FIELDS.filter((field) => !chat.profile[field]);
+    const details = this.customerDetailsFrom(chat);
+    const detailLines: [string, string][] = [
+      ["Customer Name", details.customerName],
+      ["Nationality", details.nationality],
+      ["Age", details.age],
+      ["Visa type", details.visaType],
+      ["Gender", details.gender],
+      ["How many people staying", details.peopleStaying],
+      ["Relationship", details.relationship],
+      ["Do you smoke", details.smoking],
+      ["Career", details.career],
+      ["Company", details.company],
+      ["Move in date", details.moveInDate],
+      ["Phone number", details.phoneNumber],
+    ];
+    const missing = detailLines.filter(([, value]) => !value).map(([label]) => label);
+    const roomCode = room?.code || chat.draft.roomCode || "";
     const lines = [
       profileMissing ? "Status: profile missing" : "Status: profile complete",
       `Room: ${condo}${room ? ` (${room.code})` : ""}`,
       room?.station ? `Station: ${room.station}` : "",
       room?.price ? `Price: ${baht(room.price)}` : "",
       `Preferred time: ${chat.draft.times || ""}`,
+      `Room code: ${roomCode}`,
+      `Contract length: ${chat.profile.contractLength || ""}`,
       `Language: ${chat.language || ""}`,
-      "Profile:",
-      ...PROFILE_FIELDS.map((field) => `- ${PROFILE_LABELS[field]}: ${chat.profile[field] || ""}`),
-      missing.length ? `Missing: ${missing.map((field) => PROFILE_LABELS[field]).join(", ")}` : "",
+      "Customer details:",
+      ...detailLines.map(([label, value]) => `- ${label}: ${value}`),
+      missing.length ? `Missing: ${missing.join(", ")}` : "",
+      chat.draft.detailsText ? `Raw reply:\n${chat.draft.detailsText}` : "",
       "Team only — do not forward to the customer:",
       `Owner/agent: ${room?.ownerAgent || ""}`,
       `Contact: ${room?.contact || ""}`,
     ].filter(Boolean);
     const alert = await this.makeAlert(chat, "VIEWING REQUEST", profileMissing ? "Viewing profile missing" : "Viewing request", lines.join("\n"), {
+      ...details,
+      rawDetails: chat.draft.detailsText || "",
+      preferredTime: chat.draft.times || "",
+      roomCode,
+      condoName: condo,
+      contractLength: chat.profile.contractLength || "",
       profile: { ...chat.profile },
       profileMissing,
       times: chat.draft.times || "",
-      roomCode: room?.code || chat.draft.roomCode || "",
-      condoName: condo,
       map: mapLink(condo),
       internalOwner: room?.ownerAgent || "",
       internalContact: room?.contact || "",
@@ -1321,18 +1383,6 @@ export class BotEngine {
       text: t(chat.language, "repair_photo"),
       quickReplies: [this.qr(chat, "qr_skip_photo", {}, `action=say&text=${encodeURIComponent("skip")}`)],
     };
-  }
-
-  private profileQuestion(chat: ChatRecord): OutMessage {
-    const field = chat.draft.profileField || "customerName";
-    const message: OutMessage = { type: "text", text: t(chat.language, `profile_${field}`) };
-    if (field === "smoke") {
-      message.quickReplies = [
-        this.qr(chat, "qr_yes", {}, `action=say&text=${encodeURIComponent(t(chat.language, "qr_yes"))}`),
-        this.qr(chat, "qr_no", {}, `action=say&text=${encodeURIComponent(t(chat.language, "qr_no"))}`),
-      ];
-    }
-    return message;
   }
 
   private languagePrompt(): OutMessage {

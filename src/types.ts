@@ -122,6 +122,7 @@ export type Draft = {
   contract?: ContractChoice;
   roomCode?: string;
   times?: string;
+  detailsText?: string;
   pendingText?: string;
   pendingPostback?: string;
   tm30Room?: string;

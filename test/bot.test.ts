@@ -5,7 +5,8 @@ import type { AiClient } from "../src/ai.js";
 import type { BotEngine } from "../src/engine.js";
 import { toLineMessages } from "../src/line.js";
 import { createStore, type Store } from "../src/store.js";
-import { PROFILE_FIELDS, type Listing } from "../src/types.js";
+import { CUSTOMER_DETAILS_TEMPLATE, customerDetailsLookEmpty, parseCustomerDetails } from "../src/customerDetails.js";
+import type { Listing } from "../src/types.js";
 import { chooseLanguage, inbound, listen, testContext, textOf } from "./helpers.js";
 
 const FORBIDDEN = ["CANARY-OWNER", "099-000-0000", "12/345"];
@@ -92,16 +93,62 @@ describe("customer bot", () => {
     await chooseLanguage(engine, "u6");
     const ask = await engine.handle(inbound("u6", { type: "postback", postbackData: "action=viewing&room=BKKN-19000" }));
     assert.match(textOf(ask), /Quintara/);
-    await engine.handle(inbound("u6", { text: "Saturday 11:00" }));
-    const answers = ["Aung", "Burmese", "29", "Work", "Male", "2", "Couple", "No", "Designer", "Studio M", "No pets", "1 Feb 2027", "1 year", "0812345678"];
-    assert.equal(answers.length, PROFILE_FIELDS.length);
-    let last = await engine.handle(inbound("u6", { text: answers[0] }));
-    for (const answer of answers.slice(1)) last = await engine.handle(inbound("u6", { text: answer }));
+    assert.match(textOf(ask), /times work/i);
+    const form = await engine.handle(inbound("u6", { text: "Saturday 11:00" }));
+    const formText = textOf(form);
+    assert.match(formText, /Please copy & fill in your details below so we can confirm the viewing:/);
+    for (const line of CUSTOMER_DETAILS_TEMPLATE.split("\n")) {
+      assert.equal(formText.includes(line.trimEnd()), true, line);
+    }
+    const reminded = await engine.handle(inbound("u6", { text: "ok" }));
+    assert.match(textOf(reminded), /template above/i);
+    assert.equal(store.alerts().some((item) => item.type === "VIEWING REQUEST"), false);
+    const waited = await engine.handle(inbound("u6", { text: "wait" }));
+    assert.match(textOf(waited), /template above/i);
+    const filled = `Customer details
+Customer Name : Aung Min
+Nationality : Burmese
+Age : 29
+Visa type : Work
+Gender : Male
+How many people staying : 2
+Relationship : Couple
+Do you smoke : No
+Career : Designer
+Company : Studio M
+Move in date : 1 Feb 2027
+Phone number : 0812345678`;
+    const last = await engine.handle(inbound("u6", { text: filled }));
     assert.match(textOf(last), /sent your viewing request/i);
+    assert.match(textOf(last), /owner/i);
     const alert = store.alerts().find((item) => item.type === "VIEWING REQUEST");
     assert.ok(alert);
     assert.equal(alert.profileMissing, false);
+    const payload = alert.payload as Record<string, string>;
+    assert.equal(payload.customerName, "Aung Min");
+    assert.equal(payload.nationality, "Burmese");
+    assert.equal(payload.age, "29");
+    assert.equal(payload.visaType, "Work");
+    assert.equal(payload.gender, "Male");
+    assert.equal(payload.peopleStaying, "2");
+    assert.equal(payload.relationship, "Couple");
+    assert.equal(payload.smoking, "No");
+    assert.equal(payload.career, "Designer");
+    assert.equal(payload.company, "Studio M");
+    assert.equal(payload.moveInDate, "1 Feb 2027");
+    assert.equal(payload.phoneNumber, "0812345678");
+    assert.equal(payload.preferredTime, "Saturday 11:00");
+    assert.equal(payload.roomCode, "BKKN-19000");
+    assert.match(payload.condoName, /Quintara/);
+    assert.equal(payload.rawDetails, filled);
     assert.equal((alert.payload.profile as { phone: string }).phone, "0812345678");
+    const natural = parseCustomerDetails(
+      "My name is Aung Min, nationality Burmese, age 29, visa type Work, gender Male, how many people staying 2, relationship Couple, do you smoke No, career Designer, company Studio M, move in date 1 Feb 2027, phone number 0812345678",
+    );
+    assert.equal(natural.customerName, "Aung Min");
+    assert.equal(natural.phoneNumber, "0812345678");
+    assert.equal(natural.moveInDate, "1 Feb 2027");
+    assert.equal(customerDetailsLookEmpty("ok", parseCustomerDetails("ok")), true);
     assertClean(textOf(last));
     const confirmed = await engine.confirmViewing(alert.id);
     assert.match(confirmed.messages[0] && confirmed.messages[0].type === "text" ? confirmed.messages[0].text : "", /confirmed/i);
@@ -118,8 +165,10 @@ describe("customer bot", () => {
     const { engine, store, advance } = testContext();
     await chooseLanguage(engine, "u7");
     await engine.handle(inbound("u7", { type: "postback", postbackData: "action=viewing&room=BKKN-19000" }));
-    await engine.handle(inbound("u7", { text: "Friday 18:00" }));
-    await engine.handle(inbound("u7", { text: "Hla" }));
+    const form = await engine.handle(inbound("u7", { text: "Friday 18:00" }));
+    assert.match(textOf(form), /Customer Name :/);
+    const reminded = await engine.handle(inbound("u7", { text: "ok" }));
+    assert.match(textOf(reminded), /template above/i);
     advance(29 * 60 * 1000);
     assert.equal((await engine.sweep()).length, 0);
     advance(60 * 1000);
@@ -127,7 +176,6 @@ describe("customer bot", () => {
     assert.equal(created.length, 1);
     assert.equal(created[0].profileMissing, true);
     assert.match(created[0].body, /profile missing/);
-    assert.match(created[0].body, /Hla/);
     assert.equal((await engine.sweep()).length, 0);
     assert.equal(store.alerts().filter((alert) => alert.type === "VIEWING REQUEST").length, 1);
   });
@@ -298,15 +346,29 @@ describe("customer bot", () => {
     assert.equal(store.getChat("term")?.profile.contractLength, "6 Months");
     assert.equal(store.getChat("term")?.lastSearch?.contract, "6m");
     await engine.handle(inbound("term", { type: "postback", postbackData: "action=viewing&room=BKKN-32000" }));
-    await engine.handle(inbound("term", { text: "Saturday 11:00" }));
-    const answers = ["Aung", "Burmese", "29", "Work", "Male", "2", "Couple", "No", "Designer", "Studio M", "No pets", "1 Feb 2027"];
-    let last = await engine.handle(inbound("term", { text: answers[0] }));
-    for (const answer of answers.slice(1)) last = await engine.handle(inbound("term", { text: answer }));
-    assert.match(textOf(last), /phone number/i);
-    assert.equal(textOf(last).includes("How long do you want the contract"), false);
-    const done = await engine.handle(inbound("term", { text: "0812345678" }));
+    const form = await engine.handle(inbound("term", { text: "Saturday 11:00" }));
+    assert.match(textOf(form), /Customer details/);
+    assert.equal(textOf(form).includes("How long do you want the contract"), false);
+    const done = await engine.handle(
+      inbound("term", {
+        text: `Customer Name : Aung
+Nationality : Burmese
+Age : 29
+Visa type : Work
+Gender : Male
+How many people staying : 2
+Relationship : Couple
+Do you smoke : No
+Career : Designer
+Company : Studio M
+Move in date : 1 Feb 2027
+Phone number : 0812345678`,
+      }),
+    );
     assert.match(textOf(done), /sent your viewing request/i);
     assert.equal(store.getChat("term")?.profile.contractLength, "6 Months");
+    const viewing = store.alerts().find((item) => item.userId === "term" && item.type === "VIEWING REQUEST");
+    assert.equal((viewing?.payload as { contractLength?: string }).contractLength, "6 Months");
   });
 
   it("goes Zone, then station, then budget, and skips station for Any Area or a typed station", async () => {
@@ -395,6 +457,22 @@ describe("customer bot", () => {
     const again = await engine.handle(inbound("greet", { text: "Hi" }));
     assert.match(textOf(again), /Which BTS\/MRT area are you looking for/);
     assert.equal(/please wait/i.test(textOf(again)), false);
+  });
+
+  it("switches to English when the customer types Find a Room", async () => {
+    const { engine, store } = testContext();
+    await chooseLanguage(engine, "switch", "th");
+    assert.equal(store.getChat("switch")?.language, "th");
+    const english = await engine.handle(inbound("switch", { text: "Find a Room" }));
+    assert.equal(store.getChat("switch")?.language, "en");
+    assert.match(textOf(english), /Which area or BTS\/MRT station/);
+    assert.equal(/สนใจทำเล/.test(textOf(english)), false);
+    const thai = await engine.handle(inbound("switch", { text: "หาห้อง" }));
+    assert.equal(store.getChat("switch")?.language, "th");
+    assert.match(textOf(thai), /สนใจทำเลหรือสถานีไหนคะ/);
+    const burmese = await engine.handle(inbound("switch", { text: "အခန်းရှာမယ်" }));
+    assert.equal(store.getChat("switch")?.language, "my");
+    assert.match(textOf(burmese), /ဘယ်ဧရိယာ/);
   });
 
   it("answers Find a Room immediately and shows matching rooms", async () => {
