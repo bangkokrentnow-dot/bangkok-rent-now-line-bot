@@ -22,7 +22,8 @@ describe("customer bot", () => {
     const english = await engine.handle(inbound("u1", { type: "postback", postbackData: "action=lang&lang=en" }));
     const englishText = textOf(english);
     assert.match(englishText, /I'll reply in English/);
-    assert.match(englishText, /Please wait/);
+    assert.equal(/please wait/i.test(englishText), false);
+    assert.match(englishText, /Which BTS\/MRT area are you looking for/);
     const prompt = await engine.handle(inbound("u1", { text: "Language" }));
     assert.match(textOf(prompt), /choose a language/i);
     const thai = await engine.handle(inbound("u1", { type: "postback", postbackData: "action=lang&lang=th" }));
@@ -145,7 +146,10 @@ describe("customer bot", () => {
     assert.equal(textOf(existing), "");
     engine.setRelationship("old", "tenant");
     const tenant = await engine.handle(inbound("old", { text: "hello" }));
-    assert.equal(textOf(tenant), "");
+    assert.match(textOf(tenant), /BTS\/MRT/);
+    assert.equal(/please wait/i.test(textOf(tenant)), false);
+    const quiet = await engine.handle(inbound("old", { text: "Can you help me?" }));
+    assert.equal(textOf(quiet).includes("Please wait"), false);
     assert.equal(store.alerts().some((alert) => alert.userId === "old" && alert.type === "CONTACT"), true);
   });
 
@@ -161,7 +165,8 @@ describe("customer bot", () => {
     assert.equal(silenced.alerts[0]?.type, "CONTACT");
     advance(12 * 60 * 60 * 1000 + 60_000);
     const resumed = await engine.handle(inbound("pause", { text: "hello" }));
-    assert.match(textOf(resumed), /Please wait/);
+    assert.match(textOf(resumed), /BTS\/MRT/);
+    assert.equal(/please wait/i.test(textOf(resumed)), false);
   });
 
   it("stores tenant group commands and slip checks", async () => {
@@ -241,6 +246,49 @@ describe("customer bot", () => {
     assert.equal(store.alerts().some((alert) => alert.payload && (alert.payload as { escalate?: boolean }).escalate), true);
   });
 
+  it("starts the room finder after Hello then English and never says please wait", async () => {
+    const { engine } = testContext();
+    const hello = await engine.handle(inbound("greet", { text: "Hello" }));
+    assert.match(textOf(hello), /choose a language/i);
+    const english = await engine.handle(inbound("greet", { type: "postback", postbackData: "action=lang&lang=en" }));
+    const text = textOf(english);
+    assert.match(text, /I'll reply in English/);
+    assert.equal(/please wait/i.test(text), false);
+    assert.match(text, /Which BTS\/MRT area are you looking for/);
+    const blob = JSON.stringify(english.messages);
+    assert.match(blob, /action=area/);
+    assert.match(blob, /action=find/);
+    assert.match(blob, /action=viewing/);
+    assert.match(blob, /action=contact/);
+    const again = await engine.handle(inbound("greet", { text: "Hi" }));
+    assert.match(textOf(again), /Which BTS\/MRT area are you looking for/);
+    assert.equal(/please wait/i.test(textOf(again)), false);
+  });
+
+  it("answers Find a Room immediately and shows matching rooms", async () => {
+    const { engine } = testContext();
+    await chooseLanguage(engine, "finder");
+    const waited = await engine.handle(inbound("finder", { text: "Can you help me?" }));
+    assert.match(textOf(waited), /Please wait/);
+    for (const typed of ["fine room", "Find a Room", "find room", "room"]) {
+      const reply = await engine.handle(inbound("finder", { text: typed }));
+      assert.match(textOf(reply), /area or BTS\/MRT/i, typed);
+      assert.equal(/please wait/i.test(textOf(reply)), false, typed);
+    }
+    await engine.handle(inbound("finder", { text: "Phrom Phong" }));
+    await engine.handle(inbound("finder", { text: "20000" }));
+    const rooms = await engine.handle(inbound("finder", { text: "1BR" }));
+    const blob = JSON.stringify(rooms.messages);
+    assert.match(blob, /Quintara Phume/);
+    assert.match(blob, /19000/);
+    assert.match(blob, /Phrom Phong/);
+    assert.match(blob, /facebook\.com/);
+    assert.match(blob, /Est\. 1BR/);
+    assert.equal(blob.includes("CANARY-OWNER"), false);
+    const line = JSON.stringify(toLineMessages(rooms.messages));
+    assert.match(line, /19,000/);
+  });
+
   it("holds an uncertain AI answer, records CEO Bot Confirm, and posts the CEO webhook", async () => {
     const calls: { url: string; headers: HeadersInit | undefined; body: string }[] = [];
     const app = createApp({
@@ -256,6 +304,7 @@ describe("customer bot", () => {
         const body = String(init?.body || "");
         calls.push({ url, headers: init?.headers, body });
         if (url === "https://ceo.example/hook") return new Response("{}", { status: 200 });
+        if (!url.includes("api.openai.com")) return new Response("not a sheet", { status: 200 });
         const asked = (JSON.parse(body) as { messages: { content: string }[] }).messages.at(-1)?.content || "";
         const content = asked.includes("deposit")
           ? JSON.stringify({

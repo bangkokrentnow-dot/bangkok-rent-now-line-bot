@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildSampleListings } from "../src/listings/sample.js";
-import { customerVisible, parseSearch, searchRooms, visibilityOf } from "../src/listings/search.js";
-import { parseSheetValues } from "../src/listings/sheets.js";
+import { customerVisible, parseSearch, searchRooms, toCard, visibilityOf } from "../src/listings/search.js";
+import { ListingsService, parseCsv, parseSheetValues, publicSheetCsvUrl } from "../src/listings/sheets.js";
 import { buildRichMenu } from "../src/line.js";
 import type { Listing } from "../src/types.js";
 
@@ -44,7 +44,8 @@ describe("listing rules", () => {
     assert.equal(customerVisible(overOld, now), false);
     assert.match(visibilityOf(noPost, now).reason, /Facebook/);
     assert.equal(customerVisible(rented, now), false);
-    assert.match(visibilityOf(undated, now).reason, /No post date/);
+    assert.equal(customerVisible(undated, now), true);
+    assert.match(visibilityOf(undated, now).reason, /Available and posted/);
   });
 
   it("parses a free-text search and the sheet headers", () => {
@@ -70,7 +71,50 @@ describe("listing rules", () => {
     assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-16000")!, now), false);
     assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-20001")!, now), false);
     assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-10000")!, now), false);
-    assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-13500")!, now), false);
+    assert.equal(customerVisible(rooms.find((room) => room.code === "BKKN-13500")!, now), true);
+  });
+
+  it("reads a public CSV sheet with quoted commas and no posted date", async () => {
+    const csv = [
+      "Code,Condo Name,Price,Station,LO,Sqm,Owner/Agent,Status,My Post Link,Original Link,Contact,Remark,Video,Source Key,Rented Date",
+      'BKKN-9,"Quintara, Phume","19,000","BTS Phrom Phong","1BR, 1BA",34,CANARY-OWNER,Available,https://facebook.com/p/9,https://secret.example/x,099-000-0000,"Room 12/345, ""near"" lift"',
+      'BKKN-8,"Tower\nTwo",15000,BTS Asok,Studio,22,Owner,Available,https://facebook.com/p/8,,,,,',
+    ].join("\n");
+    const rows = parseCsv(csv);
+    assert.equal(rows[1][1], "Quintara, Phume");
+    assert.equal(rows[1][4], "1BR, 1BA");
+    assert.equal(rows[1][11], 'Room 12/345, "near" lift');
+    assert.equal(rows[2][1], "Tower\nTwo");
+    const parsed = parseSheetValues(rows);
+    assert.equal(parsed[0].price, 19000);
+    assert.equal(parsed[0].postedAt, null);
+    assert.equal(parsed[0].layout, "1BR, 1BA");
+    assert.equal(customerVisible(parsed[0], now), true);
+    const card = toCard(parsed[0]);
+    assert.ok(card);
+    const packed = JSON.stringify(card);
+    assert.equal(packed.includes("CANARY-OWNER"), false);
+    assert.equal(packed.includes("099-000-0000"), false);
+    assert.equal(packed.includes("12/345"), false);
+    assert.equal(packed.includes("secret.example"), false);
+    assert.match(packed, /Quintara, Phume/);
+    assert.match(packed, /facebook\.com\/p\/9/);
+
+    const calls: string[] = [];
+    const service = new ListingsService(
+      {},
+      async (input) => {
+        calls.push(String(input));
+        return new Response(csv, { status: 200 });
+      },
+      () => now,
+    );
+    const inventory = await service.get();
+    assert.equal(inventory.source, "sheet");
+    assert.equal(inventory.configured, true);
+    assert.equal(inventory.rooms[0]?.condoName, "Quintara, Phume");
+    assert.equal(calls[0], publicSheetCsvUrl({}));
+    assert.match(calls[0], /\/d\/13rt8pCAiW5DKu9qVo6LmrffUn4e1XJDhsLqIr_TOfjA\/gviz\/tq\?tqx=out:csv&sheet=Sheet1/);
   });
 
   it("builds a six-button rich menu", () => {

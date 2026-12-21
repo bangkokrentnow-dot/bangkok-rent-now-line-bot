@@ -93,6 +93,61 @@ function cell(value: unknown): string {
   return String(value).trim();
 }
 
+/** RFC 4180 CSV: quoted commas, escaped quotes, and newlines inside quotes. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+  const src = text.replace(/^\uFEFF/, "");
+  const pushRow = () => {
+    row.push(field);
+    field = "";
+    if (row.some((item) => item !== "")) rows.push(row);
+    row = [];
+  };
+  for (let i = 0; i < src.length; i += 1) {
+    const char = src[i];
+    if (inQuotes) {
+      if (char === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else if (char !== "\r") {
+        field += char;
+      }
+      continue;
+    }
+    if (char === '"') {
+      inQuotes = true;
+      continue;
+    }
+    if (char === ",") {
+      row.push(field);
+      field = "";
+      continue;
+    }
+    if (char === "\n" || char === "\r") {
+      if (char === "\r" && src[i + 1] === "\n") i += 1;
+      pushRow();
+      continue;
+    }
+    field += char;
+  }
+  if (inQuotes || field.length || row.length) pushRow();
+  return rows;
+}
+
+function looksLikeSheet(values: unknown[][]): boolean {
+  return values.slice(0, 5).some((row) => {
+    const joined = row.map((item) => cell(item).toLowerCase()).join(" | ");
+    return joined.includes("condo") && joined.includes("price");
+  });
+}
+
 function headerIndex(headers: string[]): Map<keyof Listing | "posted", number> {
   const map = new Map<keyof Listing | "posted", number>();
   headers.forEach((header, index) => {
@@ -168,12 +223,25 @@ export function sheetConfigured(env: AppEnv): boolean {
   return Boolean(env.GOOGLE_SHEETS_API_KEY || env.GOOGLE_SERVICE_ACCOUNT_JSON);
 }
 
+function sheetIdOf(env: AppEnv): string {
+  return env.GOOGLE_SHEET_ID || DEFAULT_SHEET_ID;
+}
+
+function sheetTabOf(env: AppEnv): string {
+  return env.GOOGLE_SHEET_TAB || DEFAULT_SHEET_TAB;
+}
+
+export function publicSheetCsvUrl(env: AppEnv): string {
+  const id = sheetIdOf(env);
+  const tab = encodeURIComponent(sheetTabOf(env));
+  return `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${tab}`;
+}
+
 async function fetchValues(env: AppEnv, fetchImpl: FetchLike): Promise<unknown[][]> {
-  const id = env.GOOGLE_SHEET_ID || DEFAULT_SHEET_ID;
-  const tab = env.GOOGLE_SHEET_TAB || DEFAULT_SHEET_TAB;
-  const range = encodeURIComponent(tab);
-  let url = `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`;
+  const id = sheetIdOf(env);
+  const tab = sheetTabOf(env);
   const headers: Record<string, string> = {};
+  let url = `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(tab)}`;
   if (env.GOOGLE_SERVICE_ACCOUNT_JSON) {
     const account = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON) as ServiceAccount;
     if (!account.client_email || !account.private_key) {
@@ -184,19 +252,22 @@ async function fetchValues(env: AppEnv, fetchImpl: FetchLike): Promise<unknown[]
   } else if (env.GOOGLE_SHEETS_API_KEY) {
     url += `?key=${encodeURIComponent(env.GOOGLE_SHEETS_API_KEY)}`;
   } else {
-    throw new Error("Google Sheet credentials are not configured");
+    url = publicSheetCsvUrl(env);
   }
   const response = await fetchImpl(url, { headers });
   if (!response.ok) {
     const detail = await response.text();
     throw new Error(`Google Sheet request failed (${response.status}): ${detail.slice(0, 180)}`);
   }
+  if (!env.GOOGLE_SERVICE_ACCOUNT_JSON && !env.GOOGLE_SHEETS_API_KEY) {
+    return parseCsv(await response.text());
+  }
   const json = (await response.json()) as { values?: unknown[][] };
   return json.values || [];
 }
 
 export class ListingsService {
-  private cache: { at: number; rooms: Listing[]; error?: string } | null = null;
+  private cache: { at: number; rooms: Listing[]; source: "google_sheet" | "sheet"; error?: string } | null = null;
 
   constructor(
     private readonly env: AppEnv,
@@ -208,39 +279,46 @@ export class ListingsService {
     return sheetConfigured(this.env);
   }
 
+  private sampleInventory(): Inventory {
+    return {
+      rooms: buildSampleListings(this.clock()),
+      source: "sample",
+      configured: false,
+    };
+  }
+
   async get(force = false): Promise<Inventory> {
-    if (!this.configured()) {
-      return {
-        rooms: buildSampleListings(this.clock()),
-        source: "sample",
-        configured: false,
-      };
-    }
     const fresh = this.cache && !force && this.clock().getTime() - this.cache.at < 60_000;
     if (fresh && this.cache) {
       return {
         rooms: this.cache.rooms,
-        source: "google_sheet",
+        source: this.cache.source,
         configured: true,
         error: this.cache.error,
       };
     }
+    const credentials = this.configured();
     try {
-      const rooms = parseSheetValues(await fetchValues(this.env, this.fetchImpl));
-      this.cache = { at: this.clock().getTime(), rooms };
-      return { rooms, source: "google_sheet", configured: true };
+      const values = await fetchValues(this.env, this.fetchImpl);
+      if (!credentials && !looksLikeSheet(values)) return this.sampleInventory();
+      const rooms = parseSheetValues(values);
+      const source = credentials ? "google_sheet" : "sheet";
+      this.cache = { at: this.clock().getTime(), rooms, source };
+      return { rooms, source, configured: true };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Sheet request failed";
+      console.error("Google Sheet fetch failed", message);
       if (this.cache?.rooms.length) {
         this.cache = { ...this.cache, error: message };
         return {
           rooms: this.cache.rooms,
-          source: "google_sheet",
+          source: this.cache.source,
           configured: true,
           error: message,
         };
       }
-      this.cache = { at: this.clock().getTime(), rooms: [], error: message };
+      if (!credentials) return this.sampleInventory();
+      this.cache = { at: this.clock().getTime(), rooms: [], source: "google_sheet", error: message };
       return { rooms: [], source: "google_sheet", configured: true, error: message };
     }
   }

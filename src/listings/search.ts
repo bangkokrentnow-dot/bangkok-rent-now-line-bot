@@ -61,9 +61,9 @@ export function visibilityOf(listing: Listing, now: Date): { visible: boolean; r
   if (listing.price == null || listing.price <= 0) {
     return { visible: false, reason: "Price missing" };
   }
-  if (!listing.postedAt) return { visible: false, reason: "No post date" };
+  if (!listing.postedAt) return { visible: true, reason: "Available and posted" };
   const posted = Date.parse(listing.postedAt);
-  if (Number.isNaN(posted)) return { visible: false, reason: "Post date is invalid" };
+  if (Number.isNaN(posted)) return { visible: true, reason: "Available and posted" };
   const ageDays = (now.getTime() - posted) / DAY_MS;
   if (ageDays < 0) return { visible: false, reason: "Post date is in the future" };
   const limit = listing.price > 30000 ? 60 : 30;

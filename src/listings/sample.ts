@@ -260,7 +260,7 @@ export function buildSampleListings(now: Date): Listing[] {
       sqm: "30.5",
       daysAgo: null,
       myPostLink: POSTS.mobi,
-      remark: "No post date on the row, so it stays off the customer list.",
+      remark: "No post date, so it stays visible while it is Available and posted.",
       sourceKey: "SAMPLE-UNDATED",
     },
   ];

@@ -76,7 +76,12 @@ describe("http app", () => {
   });
 
   it("renders the desk and protects it when an admin token is set", async () => {
-    const open = createApp({ env: {}, store: createStore(null), dataFile: null });
+    const open = createApp({
+      env: {},
+      store: createStore(null),
+      dataFile: null,
+      fetchImpl: async () => new Response("{}", { status: 200 }),
+    });
     const openServer = await listen(open);
     try {
       const page = await fetch(`${openServer.base}/`);
@@ -136,6 +141,7 @@ describe("http app", () => {
       env: { ADMIN_TOKEN: "desk-token", LINE_CHANNEL_SECRET: "super-secret-value" },
       store: createStore(null),
       dataFile: null,
+      fetchImpl: async () => new Response("{}", { status: 200 }),
     });
     const lockedServer = await listen(locked);
     try {

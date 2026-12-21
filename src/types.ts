@@ -181,7 +181,7 @@ export type TenantGroup = {
 
 export type Inventory = {
   rooms: Listing[];
-  source: "sample" | "google_sheet";
+  source: "sample" | "google_sheet" | "sheet";
   configured: boolean;
   error?: string;
   /** Live LINE must not quote sample rooms. */

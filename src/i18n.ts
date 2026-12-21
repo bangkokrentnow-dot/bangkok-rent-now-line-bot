@@ -5,6 +5,10 @@ const DICT: Record<Lang, Record<string, string>> = {
     lang_prompt: "Welcome to Bangkok Rent Now. Please choose a language.",
     lang_set: "I'll reply in English.",
     find_area: "Which area or BTS/MRT station do you want?",
+    welcome_find: "Welcome. Which BTS/MRT area are you looking for?",
+    menu_find: "Find a Room",
+    menu_viewing: "Book a Viewing",
+    menu_contact: "Contact Agent",
     find_budget: "What is the highest monthly rent you want? You can type 20000 or 20k.",
     find_type: "What room type do you want?",
     find_intro: "Here are posted rooms that match. I only share rooms that are still available.",
@@ -96,6 +100,10 @@ const DICT: Record<Lang, Record<string, string>> = {
     lang_prompt: "ยินดีต้อนรับสู่ Bangkok Rent Now ค่ะ กรุณาเลือกภาษา",
     lang_set: "จะตอบเป็นภาษาไทยนะคะ",
     find_area: "สนใจทำเลหรือสถานีไหนคะ",
+    welcome_find: "ยินดีต้อนรับค่ะ สนใจสถานี BTS/MRT ไหนคะ",
+    menu_find: "หาห้อง",
+    menu_viewing: "จองเข้าชม",
+    menu_contact: "ติดต่อทีม",
     find_budget: "งบเช่ารายเดือนสูงสุดเท่าไหร่คะ พิมพ์ 20000 หรือ 20k ได้เลย",
     find_type: "ต้องการห้องแบบไหนคะ",
     find_intro: "นี่คือห้องที่ตรงเงื่อนไขและยังประกาศอยู่ค่ะ",
@@ -187,6 +195,10 @@ const DICT: Record<Lang, Record<string, string>> = {
     lang_prompt: "Bangkok Rent Now မှ ကြိုဆိုပါတယ်။ ဘာသာစကား ရွေးချယ်ပေးပါ။",
     lang_set: "မြန်မာလို ပြန်ပေးပါမယ်။",
     find_area: "ဘယ်ဧရိယာ သို့မဟုတ် ဘယ်ဘူတာ လိုချင်ပါသလဲ။",
+    welcome_find: "မင်္ဂလာပါ။ ဘယ် BTS/MRT ဧရိယာ လိုချင်ပါသလဲ။",
+    menu_find: "အခန်းရှာ",
+    menu_viewing: "ချိန်းကြည့်",
+    menu_contact: "ဆက်သွယ်မည်",
     find_budget: "တစ်လ ငှားရမ်းခ အများဆုံး ဘယ်လောက်လဲ။ 20000 သို့မဟုတ် 20k လို့ ရိုက်နိုင်ပါတယ်။",
     find_type: "ဘယ်အခန်းအမျိုးအစား လိုချင်ပါသလဲ။",
     find_intro: "ကိုက်ညီတဲ့ လက်ရှိကြေညာထားတဲ့ အခန်းတွေပါ။",
@@ -286,7 +298,10 @@ export function t(lang: Lang | null | undefined, key: string, vars: Record<strin
 }
 
 const MENU_PATTERNS: { action: string; pattern: RegExp }[] = [
-  { action: "find", pattern: /^(find( a)? room|search rooms?|ดูห้อง|หาห้อง|ค้นหาห้อง|အခန်းရှာ|အခန်းရှာမည်)$/i },
+  {
+    action: "find",
+    pattern: /^(?:find(?:\s+a)?\s+rooms?|fine\s+rooms?|search\s+rooms?|room|ดูห้อง|หาห้อง|ค้นหาห้อง|အခန်းရှာ(?:မည်)?)[.!?]?$/i,
+  },
   { action: "viewing", pattern: /^(book( a)? viewing|viewing|จอง(เข้า)?ชม(ห้อง)?|ချိန်းကြည့်|ကြည့်မည်)$/i },
   { action: "contact", pattern: /^(contact( agent)?|talk to (the )?team|ติดต่อ(เอเจนต์|ทีม)?|ဆက်သွယ်မည်|အေးဂျင့်)$/i },
   { action: "tm30", pattern: /^(tm\s*30|ทีเอ็ม\s*30|တီအမ်\s*30)$/i },
@@ -300,6 +315,22 @@ export function menuActionFromText(text: string): string | null {
     if (item.pattern.test(trimmed)) return item.action;
   }
   return null;
+}
+
+export function isGreeting(text: string): boolean {
+  const cleaned = text
+    .trim()
+    .replace(/^[\s!.?~。"'“”]+/g, "")
+    .replace(/[\s!.?~。"'“”]+$/g, "")
+    .trim();
+  if (!cleaned) return false;
+  return /^(?:h+i+|h+e+y+|h+e+l+o+|yo|start|menu|good\s+(?:morning|afternoon|evening)|မင်္ဂလာပါ|ဟယ်လို|ဟာလို|สวัสดี(?:ครับ|ค่ะ|คะ|คับ)?|หวัดดี)$/i.test(
+    cleaned,
+  );
+}
+
+export function isCustomerQuestion(text: string): boolean {
+  return /[?]/.test(text) || /^(?:how|what|why|when|where|who|can|could|please|do|does|is|are)\b/i.test(text.trim());
 }
 
 export function isLanguageCommand(text: string): boolean {

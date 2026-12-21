@@ -19,6 +19,8 @@ import {
   isAnyArea,
   isCancel,
   isChangeTime,
+  isCustomerQuestion,
+  isGreeting,
   isLanguageCommand,
   isSkipPhoto,
   leaseChoiceFromText,
@@ -272,19 +274,22 @@ export class BotEngine {
         delete chat.draft.pendingText;
         delete chat.draft.pendingPostback;
         messages.push(this.say(chat, "lang_set"));
-        if (pendingPostback || (pendingText && !parseLangChoice(pendingText) && !isLanguageCommand(pendingText))) {
+        const replayText = pendingText && !parseLangChoice(pendingText) && !isLanguageCommand(pendingText) ? pendingText : "";
+        if (pendingPostback || (replayText && !isGreeting(replayText))) {
           await this.routeUser(
             chat,
             {
               ...input,
               type: pendingPostback ? "postback" : "text",
-              text: pendingText,
+              text: replayText,
               postbackData: pendingPostback,
               imageId: undefined,
             },
             messages,
             alerts,
           );
+        } else {
+          await this.startRoomFinder(chat, messages, true);
         }
         return;
       }
@@ -304,6 +309,17 @@ export class BotEngine {
     if (switchLang) {
       chat.language = switchLang;
       messages.push(this.say(chat, "lang_set"));
+      return;
+    }
+
+    if (text && isGreeting(text)) {
+      await this.startRoomFinder(chat, messages, true);
+      return;
+    }
+
+    const menu = text ? menuActionFromText(text) : null;
+    if (menu) {
+      await this.startMenu(chat, menu, messages, alerts);
       return;
     }
 
@@ -331,11 +347,6 @@ export class BotEngine {
 
     const action = params.get("action") || "";
     if (action && (await this.handleAction(chat, action, params, messages, alerts))) return;
-
-    if (text && menuActionFromText(text) && (!chat.flow || chat.flow.startsWith("find_"))) {
-      await this.startMenu(chat, menuActionFromText(text)!, messages, alerts);
-      return;
-    }
 
     if (chat.flow?.startsWith("find_") && text && isFreeTextSearch(text)) {
       chat.flow = null;
@@ -422,12 +433,18 @@ export class BotEngine {
     return false;
   }
 
+  private async startRoomFinder(chat: ChatRecord, messages: OutMessage[], welcome: boolean): Promise<void> {
+    chat.flow = "find_area";
+    chat.draft.area = undefined;
+    chat.lastSearch = null;
+    const question = await this.areaQuestion(chat);
+    if (welcome && question.type === "text") question.text = t(chat.language, "welcome_find");
+    messages.push(question);
+  }
+
   private async startMenu(chat: ChatRecord, action: string, messages: OutMessage[], alerts: Alert[]): Promise<void> {
     if (action === "find") {
-      chat.flow = "find_area";
-      chat.draft.area = undefined;
-      chat.lastSearch = null;
-      messages.push(await this.areaQuestion(chat));
+      await this.startRoomFinder(chat, messages, false);
       return;
     }
     if (action === "viewing") {
@@ -463,8 +480,17 @@ export class BotEngine {
     alerts: Alert[],
   ): Promise<void> {
     const flow = chat.flow as Flow;
+    if ((flow === "find_area" || flow === "find_budget" || flow === "find_type") && input.type === "image") {
+      await this.loosePhoto(chat, input, messages, alerts);
+      return;
+    }
     if (flow === "find_area") {
       if (!text) return void messages.push(this.say(chat, "reask"));
+      if (isCustomerQuestion(text)) {
+        chat.flow = null;
+        await this.handoff(chat, input, text, messages, alerts);
+        return;
+      }
       await this.captureArea(chat, isAnyArea(text) ? "" : text, messages, alerts);
       return;
     }
@@ -1069,6 +1095,9 @@ export class BotEngine {
       quickReplies: [
         ...areas.map((area) => this.qrLabel(area, `action=area&value=${encodeURIComponent(area)}`)),
         this.qr(chat, "qr_any_area", {}, "action=area&value="),
+        this.qr(chat, "menu_find", {}, "action=find"),
+        this.qr(chat, "menu_viewing", {}, "action=viewing"),
+        this.qr(chat, "menu_contact", {}, "action=contact"),
       ],
     };
   }

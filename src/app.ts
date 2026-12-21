@@ -134,17 +134,25 @@ export function createApp(opts: CreateAppOptions = {}) {
           const result = await engine.handle(inbound);
           if (inbound.replyToken && result.messages.length && env.LINE_CHANNEL_ACCESS_TOKEN) {
             const lang = result.chat?.language || "en";
-            await lineReply(
-              fetchImpl,
-              env.LINE_CHANNEL_ACCESS_TOKEN,
-              inbound.replyToken,
-              toLineMessages(result.messages, {
-                heroUrl,
-                labels: { view: t(lang, "view_post"), book: t(lang, "book_viewing") },
-              }),
-            );
+            try {
+              await lineReply(
+                fetchImpl,
+                env.LINE_CHANNEL_ACCESS_TOKEN,
+                inbound.replyToken,
+                toLineMessages(result.messages, {
+                  heroUrl,
+                  labels: { view: t(lang, "view_post"), book: t(lang, "book_viewing") },
+                }),
+              );
+            } catch (error) {
+              console.error("LINE replyMessage failed", error);
+              engine.problems.unshift(error instanceof Error ? error.message.slice(0, 240) : "LINE reply failed");
+            }
+          } else if (result.messages.length && !env.LINE_CHANNEL_ACCESS_TOKEN) {
+            console.error("LINE replyMessage skipped: LINE_CHANNEL_ACCESS_TOKEN is not set");
           }
         } catch (error) {
+          console.error("LINE webhook event failed", error);
           engine.problems.unshift(error instanceof Error ? error.message.slice(0, 240) : "line event failed");
         }
       }
