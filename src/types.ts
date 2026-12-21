@@ -76,6 +76,7 @@ export type Listing = {
   /** From Search Index. Used for matching, not shown to the customer. */
   area?: string;
   searchText?: string;
+  petFriendly?: boolean;
 };
 
 export type RoomCard = {
@@ -100,12 +101,14 @@ export type SearchQuery = {
   area?: string;
   budget?: number;
   roomType?: RoomTypeChoice;
+  pets?: boolean;
 };
 
 export type Draft = {
   area?: string;
   budget?: string;
   roomType?: string;
+  pets?: string;
   roomCode?: string;
   times?: string;
   pendingText?: string;

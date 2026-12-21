@@ -5,7 +5,7 @@ import type { AiClient } from "../src/ai.js";
 import type { BotEngine } from "../src/engine.js";
 import { toLineMessages } from "../src/line.js";
 import { createStore, type Store } from "../src/store.js";
-import { PROFILE_FIELDS } from "../src/types.js";
+import { PROFILE_FIELDS, type Listing } from "../src/types.js";
 import { chooseLanguage, inbound, listen, testContext, textOf } from "./helpers.js";
 
 const FORBIDDEN = ["CANARY-OWNER", "099-000-0000", "12/345"];
@@ -246,6 +246,38 @@ describe("customer bot", () => {
     assert.equal(store.alerts().some((alert) => alert.payload && (alert.payload as { escalate?: boolean }).escalate), true);
   });
 
+  it("shows only pet-friendly rooms for a pet friendly search", async () => {
+    const posted = "2026-12-18T00:00:00.000Z";
+    const base = {
+      station: "BTS Asok",
+      layout: "1BR 1BA",
+      sqm: "30",
+      ownerAgent: "Owner",
+      status: "Available",
+      originalLink: "",
+      contact: "",
+      remark: "",
+      video: "",
+      photoUrl: "",
+      sourceKey: "",
+      rentedDate: "",
+      postedAt: posted,
+    } satisfies Partial<Listing>;
+    const rooms: Listing[] = [
+      { ...base, code: "PET", condoName: "Paw House", price: 18000, myPostLink: "https://facebook.com/p/pet", petFriendly: true, sourceKey: "PET" },
+      { ...base, code: "PLAIN", condoName: "Plain House", price: 17000, myPostLink: "https://facebook.com/p/plain", petFriendly: false, sourceKey: "PLAIN" },
+    ];
+    const { engine } = testContext({ inventory: { rooms, source: "sample", configured: false } });
+    await chooseLanguage(engine, "pets");
+    const result = await engine.handle(inbound("pets", { text: "pet friendly" }));
+    const blob = JSON.stringify(result.messages);
+    assert.match(blob, /Paw House/);
+    assert.match(blob, /🐾 Pet-friendly/);
+    assert.equal(blob.includes("Plain House"), false);
+    const button = await engine.handle(inbound("pets", { type: "postback", postbackData: "action=pets" }));
+    assert.match(JSON.stringify(button.messages), /Pet-friendly/);
+  });
+
   it("starts the room finder after Hello then English and never says please wait", async () => {
     const { engine } = testContext();
     const hello = await engine.handle(inbound("greet", { text: "Hello" }));
@@ -394,7 +426,7 @@ describe("customer bot", () => {
     });
     const engine = app.locals.engine as BotEngine;
     await engine.handle(inbound("fail-ceo", { type: "postback", postbackData: "action=lang&lang=th" }));
-    const result = await engine.handle(inbound("fail-ceo", { text: "Is this room pet friendly?" }));
+    const result = await engine.handle(inbound("fail-ceo", { text: "Is the deposit two months?" }));
     assert.match(textOf(result), /ทีมกำลังตรวจสอบเรื่องนี้อยู่/);
     assert.equal(textOf(result).includes("12,000"), false);
     assert.match(engine.problems.join("\n"), /CEO bot webhook failed \(502\)/);

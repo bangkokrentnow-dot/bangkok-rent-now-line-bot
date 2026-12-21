@@ -7,6 +7,7 @@ import {
   findListing,
   isFreeTextSearch,
   matchRoomQuery,
+  mentionsPets,
   parseBudget,
   parseRoomType,
   parseSearch,
@@ -407,6 +408,10 @@ export class BotEngine {
       await this.captureType(chat, (params.get("value") || "any") as RoomTypeChoice, messages, alerts);
       return true;
     }
+    if (action === "pets") {
+      await this.choosePets(chat, messages, alerts);
+      return true;
+    }
     if (action === "more_budget") {
       await this.moreBudget(chat, messages, alerts);
       return true;
@@ -486,6 +491,13 @@ export class BotEngine {
     }
     if (flow === "find_area") {
       if (!text) return void messages.push(this.say(chat, "reask"));
+      if (mentionsPets(text) && !parseSearch(text)?.area) {
+        chat.draft.pets = "yes";
+        const question = await this.areaQuestion(chat);
+        if (question.type === "text") question.text = t(chat.language, "find_pets_area");
+        messages.push(question);
+        return;
+      }
       if (isCustomerQuestion(text)) {
         chat.flow = null;
         await this.handoff(chat, input, text, messages, alerts);
@@ -501,7 +513,12 @@ export class BotEngine {
       return;
     }
     if (flow === "find_type") {
+      if (mentionsPets(text)) chat.draft.pets = "yes";
       const roomType = parseRoomType(text);
+      if (!roomType && mentionsPets(text)) {
+        await this.captureType(chat, "any", messages, alerts);
+        return;
+      }
       if (!roomType) return void messages.push(this.typeQuestion(chat));
       await this.captureType(chat, roomType, messages, alerts);
       return;
@@ -617,7 +634,7 @@ export class BotEngine {
     const roomType = chat.lastSearch?.roomType;
     if (budget != null && roomType) {
       chat.flow = null;
-      await this.executeSearch(chat, { area, budget, roomType }, messages, alerts);
+      await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat) }, messages, alerts);
       return;
     }
     chat.flow = "find_budget";
@@ -635,7 +652,7 @@ export class BotEngine {
       chat.flow = null;
       await this.executeSearch(
         chat,
-        { area: chat.draft.area || chat.lastSearch?.area, budget, roomType },
+        { area: chat.draft.area || chat.lastSearch?.area, budget, roomType, pets: this.wantsPets(chat) },
         messages,
         alerts,
       );
@@ -655,7 +672,30 @@ export class BotEngine {
     const budget = chat.draft.budget ? Number(chat.draft.budget) : chat.lastSearch?.budget;
     const area = chat.draft.area ?? chat.lastSearch?.area;
     chat.flow = null;
-    await this.executeSearch(chat, { area, budget, roomType }, messages, alerts);
+    await this.executeSearch(chat, { area, budget, roomType, pets: this.wantsPets(chat) }, messages, alerts);
+  }
+
+  private wantsPets(chat: ChatRecord): boolean {
+    return chat.draft.pets === "yes" || chat.lastSearch?.pets === true;
+  }
+
+  private async choosePets(chat: ChatRecord, messages: OutMessage[], alerts: Alert[]): Promise<void> {
+    chat.draft.pets = "yes";
+    const area = chat.draft.area ?? chat.lastSearch?.area;
+    const budget = chat.draft.budget ? Number(chat.draft.budget) : chat.lastSearch?.budget;
+    if (chat.flow === "find_type" || (budget != null && area !== undefined)) {
+      await this.captureType(chat, (chat.lastSearch?.roomType || "any") as RoomTypeChoice, messages, alerts);
+      return;
+    }
+    if (chat.flow === "find_budget") {
+      messages.push(this.budgetQuestion(chat));
+      return;
+    }
+    chat.flow = "find_area";
+    const question = await this.areaQuestion(chat);
+    if (question.type === "text") question.text = t(chat.language, "find_pets_area");
+    messages.push(question);
+    void alerts;
   }
 
   private async executeSearch(chat: ChatRecord, query: SearchQuery, messages: OutMessage[], alerts: Alert[]): Promise<void> {
@@ -693,7 +733,7 @@ export class BotEngine {
       alerts.push(await this.makeAlert(chat, "ROOM REQUEST", "No exact room", describeQuery(query), { query }));
       messages.push({
         type: "text",
-        text: t(chat.language, "find_none", { what: describeQuery(query) }),
+        text: t(chat.language, query.pets ? "find_pets_none" : "find_none", { what: describeQuery(query) }),
         quickReplies: [
           this.qr(chat, "qr_another_area", {}, "action=another_area"),
           this.qr(chat, "qr_another_type", {}, "action=another_type"),
@@ -702,8 +742,9 @@ export class BotEngine {
       });
       return;
     }
-    messages.push({ type: "text", text: t(chat.language, "find_intro") });
-    this.pushCards(messages, result.shown, inventory.rooms, t(chat.language, "find_intro"), this.resultReplies(chat));
+    const intro = t(chat.language, result.widened ? "find_pets_other" : "find_intro");
+    messages.push({ type: "text", text: intro });
+    this.pushCards(messages, result.shown, inventory.rooms, intro, this.resultReplies(chat));
   }
 
   private async moreBudget(chat: ChatRecord, messages: OutMessage[], _alerts: Alert[]): Promise<void> {
@@ -1095,6 +1136,7 @@ export class BotEngine {
       quickReplies: [
         ...areas.map((area) => this.qrLabel(area, `action=area&value=${encodeURIComponent(area)}`)),
         this.qr(chat, "qr_any_area", {}, "action=area&value="),
+        this.qr(chat, "qr_pets", {}, "action=pets"),
         this.qr(chat, "menu_find", {}, "action=find"),
         this.qr(chat, "menu_viewing", {}, "action=viewing"),
         this.qr(chat, "menu_contact", {}, "action=contact"),
@@ -1125,7 +1167,10 @@ export class BotEngine {
     return {
       type: "text",
       text: t(chat.language, "find_type"),
-      quickReplies: types.map(([key, value]) => this.qr(chat, key, {}, `action=type&value=${value}`)),
+      quickReplies: [
+        ...types.map(([key, value]) => this.qr(chat, key, {}, `action=type&value=${value}`)),
+        this.qr(chat, "qr_pets", {}, "action=pets"),
+      ],
     };
   }
 

@@ -106,6 +106,11 @@ function matchesType(listing: Listing, roomType: RoomTypeChoice | undefined): bo
   return roomTypeOf(listing.layout) === roomType;
 }
 
+function matchesPets(listing: Listing, pets: boolean | undefined): boolean {
+  if (!pets) return true;
+  return listing.petFriendly === true;
+}
+
 function postedStamp(room: Listing): number {
   if (!room.postedAt) return 0;
   const stamp = Date.parse(room.postedAt);
@@ -129,13 +134,25 @@ export type SearchResult = {
   shown: Listing[];
   floorPrice?: number;
   floorRooms?: Listing[];
+  /** Pet filter matched other fresh rooms outside the exact area or budget. */
+  widened?: boolean;
 };
 
 export function searchRooms(all: Listing[], query: SearchQuery, now: Date): SearchResult {
   const visible = all.filter((room) => customerVisible(room, now));
   const pool = visible.filter(
-    (room) => matchesArea(room, query.area) && matchesType(room, query.roomType),
+    (room) => matchesArea(room, query.area) && matchesType(room, query.roomType) && matchesPets(room, query.pets),
   );
+  if (query.pets) {
+    const within = query.budget != null ? pool.filter((room) => (room.price ?? 0) <= query.budget!) : pool;
+    if (within.length) return { kind: "results", shown: sortMatches(within, query.budget).slice(0, 3) };
+    const others = sortMatches(
+      visible.filter((room) => room.petFriendly === true),
+      query.budget,
+    ).slice(0, 3);
+    if (others.length) return { kind: "results", shown: others, widened: true };
+    return { kind: "none", shown: [] };
+  }
   if (query.budget != null) {
     const within = pool.filter((room) => (room.price ?? 0) <= query.budget!);
     if (within.length) {
@@ -166,6 +183,7 @@ export function roomsAboveBudget(
       customerVisible(room, now) &&
       matchesArea(room, query.area) &&
       matchesType(room, query.roomType) &&
+      matchesPets(room, query.pets) &&
       (room.price ?? 0) > prev,
   );
   const shown = sortMatches(pool).slice(0, 3);
@@ -199,7 +217,8 @@ export function similarRooms(all: Listing[], code: string, now: Date): Listing[]
 export function toCard(listing: Listing, secrets?: string[]): RoomCard | null {
   if (listing.price == null) return null;
   const bag = secrets || collectSecrets([listing]);
-  const note = customerSafeText(listing.remark, bag);
+  const noteBody = customerSafeText(listing.remark, bag);
+  const note = [listing.petFriendly ? "🐾 Pet-friendly" : "", noteBody].filter(Boolean).join("\n");
   return {
     code: listing.code,
     condoName: customerSafeText(listing.condoName, bag) || listing.condoName,
@@ -230,8 +249,13 @@ export function parseRoomType(text: string): RoomTypeChoice | null {
 }
 
 export function parseSearch(text: string): SearchQuery | null {
+  const pets = mentionsPets(text);
   let working = text.trim();
   if (!working) return null;
+  working = working
+    .replace(/pet[\s-]*friendly/gi, " ")
+    .replace(/\b(?:pets?|dogs?|cats?)\b/gi, " ")
+    .replace(/ခွေး|ကြောင်|တိရစ္ဆာန်|สัตว์เลี้ยง|หมา|แมว/g, " ");
   let budget: number | undefined;
   let roomType: RoomTypeChoice | undefined;
 
@@ -271,14 +295,22 @@ export function parseSearch(text: string): SearchQuery | null {
   if (area.length >= 3) query.area = area;
   if (budget != null) query.budget = budget;
   if (roomType) query.roomType = roomType;
-  if (!query.area && query.budget == null && !query.roomType) return null;
+  if (pets) query.pets = true;
+  if (!query.area && query.budget == null && !query.roomType && !query.pets) return null;
   return query;
+}
+
+const PET_QUERY = /(?:^|[^\p{L}\p{N}])(?:pets?|pet[\s-]*friendly|dogs?|cats?)(?=[^\p{L}\p{N}]|$)|ခွေး|ကြောင်|တိရစ္ဆာန်|สัตว์เลี้ยง|หมา|แมว/iu;
+
+export function mentionsPets(text: string): boolean {
+  return PET_QUERY.test(text.trim());
 }
 
 export function isFreeTextSearch(text: string): boolean {
   const parsed = parseSearch(text);
   if (!parsed) return false;
-  const signals = [parsed.area, parsed.budget, parsed.roomType].filter((value) => value != null).length;
+  if (parsed.pets && !parsed.area && parsed.budget == null && !parsed.roomType) return true;
+  const signals = [parsed.area, parsed.budget, parsed.roomType, parsed.pets ? "pets" : null].filter((value) => value != null).length;
   return signals >= 2;
 }
 
@@ -286,6 +318,7 @@ export function describeQuery(query: SearchQuery): string {
   const bits: string[] = [];
   if (query.area) bits.push(query.area);
   if (query.roomType && query.roomType !== "any") bits.push(query.roomType.toUpperCase());
+  if (query.pets) bits.push("pet-friendly");
   if (query.budget != null && query.budget < 900000) bits.push(`up to ฿${query.budget.toLocaleString("en-US")}`);
   return bits.join(", ") || "that request";
 }

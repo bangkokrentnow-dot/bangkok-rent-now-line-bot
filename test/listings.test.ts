@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildSampleListings } from "../src/listings/sample.js";
-import { customerVisible, parseSearch, searchRooms, toCard, visibilityOf } from "../src/listings/search.js";
+import { customerVisible, mentionsPets, parseSearch, searchRooms, toCard, visibilityOf } from "../src/listings/search.js";
 import {
   ListingsService,
+  isPetFriendlyListing,
   joinSearchIndex,
   parseCsv,
   parseSearchIndex,
@@ -198,6 +199,7 @@ describe("listing rules", () => {
     assert.equal(joined[0].station, "BTS Phrom Phong");
     assert.equal(joined[0].area, "Sukhumvit");
     assert.match(joined[0].searchText || "", /Bangna/);
+    assert.equal(joined[0].petFriendly, false);
     assert.equal(customerVisible(joined[0], now), true);
     assert.equal(searchRooms(joined, { area: "Bangna" }, now).shown[0]?.code, "BKKN-1");
     assert.equal(searchRooms(joined, { area: "Sukhumvit" }, now).shown[0]?.code, "BKKN-1");
@@ -205,6 +207,41 @@ describe("listing rules", () => {
     assert.equal(card?.photoUrl, "https://lh3.googleusercontent.com/d/abc");
     assert.equal(JSON.stringify(card).includes("Bangna"), false);
     assert.equal(JSON.stringify(card).includes("Sukhumvit"), false);
+  });
+
+  it("filters pet-friendly rooms from Search Index and pet friendly text", () => {
+    const sheet = parseSheetValues([
+      ["Code", "Condo Name", "Price", "Station", "LO", "Status", "My Post Link", "Remark"],
+      ["PET-1", "Paw Asoke", "18000", "BTS Asok", "1BR", "Available", "https://facebook.com/p/pet", ""],
+      ["PET-2", "Plain Asoke", "17000", "BTS Asok", "1BR", "Available", "https://facebook.com/p/plain", ""],
+      ["PET-3", "Old Paw", "16000", "BTS On Nut", "1BR", "Available", "https://facebook.com/p/old", "pets allowed"],
+    ]);
+    const index = parseSearchIndex([
+      ["Code", "Condo", "Area", "Station", "Price", "Posted", "Post link", "Pets", "Search text"],
+      ["PET-1", "Paw Asoke", "Sukhumvit", "BTS Asok", "18000", "2026-12-18T00:00:00.000Z", "https://facebook.com/p/pet", "yes", "Asoke"],
+      ["PET-2", "Plain Asoke", "Sukhumvit", "BTS Asok", "17000", "2026-12-18T00:00:00.000Z", "https://facebook.com/p/plain", "", "Asoke"],
+      ["PET-3", "Old Paw", "On Nut", "BTS On Nut", "16000", "2026-11-01T00:00:00.000Z", "https://facebook.com/p/old", "yes", ""],
+    ]);
+    assert.equal(isPetFriendlyListing("yes"), true);
+    assert.equal(isPetFriendlyListing(""), false);
+    assert.equal(isPetFriendlyListing("", "A pet-friendly studio"), true);
+    assert.equal(isPetFriendlyListing("", "", "สัตว์เลี้ยงได้"), true);
+    const joined = joinSearchIndex(sheet, index);
+    assert.equal(joined.find((room) => room.code === "PET-1")?.petFriendly, true);
+    assert.equal(joined.find((room) => room.code === "PET-2")?.petFriendly, false);
+    assert.equal(joined.find((room) => room.code === "PET-3")?.petFriendly, true);
+    assert.equal(customerVisible(joined.find((room) => room.code === "PET-3")!, now), false);
+    const query = parseSearch("pet friendly Asoke");
+    assert.equal(query?.pets, true);
+    assert.equal(query?.area, "Asoke");
+    assert.equal(mentionsPets("หมา"), true);
+    const found = searchRooms(joined, query || {}, now);
+    assert.deepEqual(found.shown.map((room) => room.code), ["PET-1"]);
+    assert.match(toCard(found.shown[0])?.note || "", /🐾 Pet-friendly/);
+    assert.equal(JSON.stringify(found.shown).includes("Plain Asoke"), false);
+    const elsewhere = searchRooms(joined, { area: "Thong Lo", budget: 20000, pets: true }, now);
+    assert.equal(elsewhere.widened, true);
+    assert.deepEqual(elsewhere.shown.map((room) => room.code), ["PET-1"]);
   });
 
   it("keeps Sheet1 rooms when Search Index fails", async () => {

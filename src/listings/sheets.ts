@@ -181,6 +181,7 @@ export type SearchIndexFields = {
   photoUrl: string;
   postLink: string;
   searchText: string;
+  pets: string;
 };
 
 const INDEX_ALIASES: Record<string, keyof SearchIndexFields | "posted"> = {
@@ -191,7 +192,16 @@ const INDEX_ALIASES: Record<string, keyof SearchIndexFields | "posted"> = {
   "post link": "postLink",
   "cover photo": "photoUrl",
   "search text": "searchText",
+  pets: "pets",
 };
+
+const PET_FLAG = /^(?:yes|true|allowed|pet[\s-]*friendly)$/i;
+const PET_PHRASE = /pet[\s-]*friendly|pets allowed|สัตว์เลี้ยง/i;
+
+export function isPetFriendlyListing(pets: string, remark = "", searchText = ""): boolean {
+  if (PET_FLAG.test(pets.trim())) return true;
+  return PET_PHRASE.test(`${remark}\n${searchText}`);
+}
 
 export function parseSearchIndex(values: unknown[][]): Map<string, SearchIndexFields> {
   const index = new Map<string, SearchIndexFields>();
@@ -227,6 +237,7 @@ export function parseSearchIndex(values: unknown[][]): Map<string, SearchIndexFi
       photoUrl: read("photoUrl"),
       postLink: read("postLink"),
       searchText: read("searchText"),
+      pets: read("pets"),
     });
   }
   return index;
@@ -245,6 +256,9 @@ export function joinSearchIndex(listings: Listing[], index: Map<string, SearchIn
       station: listing.station.trim() || extra.station,
       area: extra.area || listing.area,
       searchText: extra.searchText || listing.searchText,
+      petFriendly:
+        listing.petFriendly ||
+        isPetFriendlyListing(extra.pets, listing.remark, extra.searchText || listing.searchText || ""),
     };
   });
 }
@@ -290,6 +304,7 @@ export function parseSheetValues(values: unknown[][]): Listing[] {
       sourceKey,
       rentedDate: read("rentedDate"),
       postedAt: parsePosted(read("posted"), sourceKey),
+      petFriendly: isPetFriendlyListing("", read("remark"), ""),
     });
   }
   return listings;
