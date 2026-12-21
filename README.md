@@ -23,7 +23,6 @@ Open the desk at `http://localhost:3000`. The live webhook is `http://localhost:
 | `ADMIN_TOKEN` | Locks the desk. Leave empty only on your own machine. |
 | `GOOGLE_SHEETS_API_KEY` or `GOOGLE_SERVICE_ACCOUNT_JSON` | Live sheet. ID defaults to the Bangkok Rent Now Listing sheet, tab `Sheet1`. |
 | `OPENAI_API_KEY` or `XAI_API_KEY` | AI answers. Optional `AI_MODEL` and `AI_PROVIDER=xai`. |
-| `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` | Team alerts with Confirm, Other time, Not available, and Pause 12h. |
 | `PUBLIC_BASE_URL` | HTTPS origin used for Flex images. |
 | `ALLOW_SAMPLE_ON_LINE` | Set to `true` only if a staging webhook should quote the built-in sample rooms. |
 
@@ -40,4 +39,6 @@ Add a `Posted Date` column (`YYYY-MM-DD`) on the sheet. A row is shown to custom
 
 Customer buttons: Find a Room, Book a Viewing, Contact Agent, TM30, Repairs, Lease & Move-out. Typing `Language` switches language.
 
-Tenant groups understand `#room`, `#rent amount|due|pay|start|end|name|lang`, `#bank`, `#qr`, `#tenant`, `#owner`, and slip replies `✅ Paid` / `❌ Not a slip`.
+Team alerts stay on the Requests tab. Open viewings have **Confirm**, **Other time**, and **Not available**. **Pause 12h** is on each request and on the customer list. Room requests, TM30, Repairs, Lease, and Move-out use the same filters.
+
+Tenant groups understand `#room`, `#rent amount|due|pay|start|end|name|lang`, `#bank`, `#qr`, `#tenant`, `#owner`, and slip replies `✅ Paid` / `❌ Not a slip`. A pending slip can also be marked **Paid** or **Not a slip** from the desk.

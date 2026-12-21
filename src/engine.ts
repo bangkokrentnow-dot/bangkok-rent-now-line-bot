@@ -29,9 +29,7 @@ import {
 } from "./i18n.js";
 import { langFromRent, normalizeRentValue, parseTenantCommand, rentSummary } from "./tenant.js";
 import { newId, type Store } from "./store.js";
-import { alertTitle } from "./telegram.js";
 import type { AiClient } from "./ai.js";
-import type { TelegramClient } from "./telegram.js";
 import type {
   Alert,
   AlertType,
@@ -81,12 +79,36 @@ export type StaffResult = {
   messages: OutMessage[];
 };
 
+export type SlipReviewResult = {
+  ok: boolean;
+  error?: string;
+  groupId?: string;
+  messages: OutMessage[];
+};
+
+const ALERT_TITLES: Record<string, string> = {
+  "VIEWING REQUEST": "📅 VIEWING REQUEST",
+  "ROOM REQUEST": "🔎 ROOM REQUEST",
+  CONTACT: "💬 CONTACT",
+  TM30: "📄 TM30",
+  REPAIRS: "🔧 REPAIRS",
+  LEASE: "📝 LEASE",
+  "MOVE-OUT": "📦 MOVE-OUT",
+  "LOW BUDGET": "💸 LOW BUDGET",
+  PHOTO: "📷 PHOTO",
+  CANCEL: "🚫 CANCEL",
+  "CHANGE TIME": "🕑 CHANGE TIME",
+};
+
+function alertTitle(type: string): string {
+  return ALERT_TITLES[type] || type;
+}
+
 type EngineOptions = {
   store: Store;
   clock: () => Date;
   getInventory: (channel: Channel) => Promise<Inventory>;
   ai: AiClient;
-  telegram: TelegramClient;
   aiEnabled: () => boolean;
 };
 
@@ -207,6 +229,20 @@ export class BotEngine {
     this.noteOut(chat, messages);
     this.opts.store.save();
     return { ok: true, userId: alert.userId, messages };
+  }
+
+  reviewSlip(groupId: string, slipId: string, verdict: "paid" | "not_slip"): SlipReviewResult {
+    const group = this.opts.store.groups().find((item) => item.id === groupId);
+    if (!group) return { ok: false, error: "Tenant group not found", messages: [] };
+    const slip = group.slips.find((item) => item.id === slipId);
+    if (!slip) return { ok: false, error: "Slip not found", messages: [] };
+    if (slip.status !== "pending") return { ok: false, error: "That photo is already reviewed", messages: [] };
+    slip.status = verdict;
+    group.updatedAt = this.now().toISOString();
+    const lang: Lang = group.rent.lang || "en";
+    const messages: OutMessage[] = [{ type: "text", text: t(lang, verdict === "paid" ? "group_paid" : "group_not_slip") }];
+    this.opts.store.save();
+    return { ok: true, groupId, messages };
   }
 
   private async routeUser(chat: ChatRecord, input: Inbound, messages: OutMessage[], alerts: Alert[]): Promise<void> {
@@ -885,15 +921,17 @@ export class BotEngine {
         group.awaitingQr = false;
         messages.push({ type: "text", text: t(lang, "group_qr_saved") });
       } else {
-        group.slips.unshift({
+        const slip = {
           id: newId("s"),
           imageId: input.imageId || "",
           at: this.now().toISOString(),
-          status: "pending",
-        });
+          status: "pending" as const,
+        };
+        group.slips.unshift(slip);
         alerts.push(
           await this.makeAlert(chat, "PHOTO", "Payment slip", `Group ${group.id}\nImage ${input.imageId || ""}`, {
             groupId: group.id,
+            slipId: slip.id,
             imageId: input.imageId || "",
             slip: true,
           }, "group"),
@@ -1148,11 +1186,6 @@ export class BotEngine {
       payload,
     };
     this.opts.store.addAlert(alert);
-    try {
-      await this.opts.telegram.send(alert);
-    } catch (error) {
-      this.rememberProblem(error);
-    }
     return alert;
   }
 

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import { createApp } from "../src/app.js";
-import { createStore } from "../src/store.js";
+import type { BotEngine } from "../src/engine.js";
+import { createStore, type Store } from "../src/store.js";
 import { listen } from "./helpers.js";
 
 function sign(secret: string, body: string) {
@@ -85,6 +86,17 @@ describe("http app", () => {
       assert.match(html, /ai auto-reply/);
       assert.match(html, /find a room/);
       assert.match(html, /book a viewing/);
+      assert.match(html, /pause 12h/);
+      assert.equal(html.includes("telegram"), false);
+      const deskJs = await (await fetch(`${openServer.base}/app.js`)).text();
+      assert.match(deskJs, /Confirm/);
+      assert.match(deskJs, /Other time/);
+      assert.match(deskJs, /Not available/);
+      assert.match(deskJs, /Pause 12h/);
+      assert.match(deskJs, /Not a slip/);
+      assert.equal(deskJs.toLowerCase().includes("telegram"), false);
+      const gone = await fetch(`${openServer.base}/api/webhook/telegram`, { method: "POST", body: "{}" });
+      assert.equal(gone.status, 404);
       const css = (await (await fetch(`${openServer.base}/app.css`)).text()).toLowerCase();
       assert.match(css, /#f6f0e6/);
       assert.match(css, /#5c3b2e/);
@@ -146,8 +158,62 @@ describe("http app", () => {
       const body = await status.text();
       assert.equal(body.includes("super-secret-value"), false);
       assert.equal(body.includes("desk-token"), false);
+      assert.equal(body.toLowerCase().includes("telegram"), false);
     } finally {
       await new Promise((resolve) => lockedServer.server.close(resolve));
+    }
+  });
+
+  it("marks a payment slip from the desk and keeps the status", async () => {
+    const calls: string[] = [];
+    const app = createApp({
+      env: { LINE_CHANNEL_ACCESS_TOKEN: "test-token" },
+      store: createStore(null),
+      dataFile: null,
+      fetchImpl: async (input) => {
+        calls.push(String(input));
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const engine = app.locals.engine as BotEngine;
+    const store = app.locals.store as Store;
+    await engine.handle({
+      channel: "line",
+      sourceType: "group",
+      sourceId: "G-desk",
+      userId: "staff",
+      type: "image",
+      imageId: "slip-desk",
+    });
+    const slip = store.groups()[0]?.slips[0];
+    assert.ok(slip);
+    const { server, base } = await listen(app);
+    try {
+      const bad = await fetch(`${base}/api/admin/groups/G-desk/slips/${slip.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ verdict: "maybe" }),
+      });
+      assert.equal(bad.status, 400);
+      const marked = await fetch(`${base}/api/admin/groups/G-desk/slips/${slip.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ verdict: "paid" }),
+      });
+      assert.equal(marked.status, 200);
+      const body = await marked.json();
+      assert.equal(body.ok, true);
+      assert.match(JSON.stringify(body.messages), /Marked the latest photo as paid/);
+      assert.equal(store.groups()[0]?.slips[0]?.status, "paid");
+      assert.equal(calls.some((url) => url.includes("/message/push")), true);
+      const again = await fetch(`${base}/api/admin/groups/G-desk/slips/${slip.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ verdict: "not_slip" }),
+      });
+      assert.equal(again.status, 404);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 });

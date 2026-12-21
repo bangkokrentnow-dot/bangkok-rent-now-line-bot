@@ -200,6 +200,14 @@ describe("customer bot", () => {
     assert.deepEqual(saved.tenants, ["@Ann"]);
     assert.deepEqual(saved.owners, ["@Bee"]);
     assert.equal(saved.slips[0]?.status, "paid");
+    await engine.handle({ channel: "line", sourceType: "group", sourceId: "G1", userId: "staff", type: "image", imageId: "slip2" });
+    const pending = store.groups()[0].slips.find((slip) => slip.status === "pending");
+    assert.ok(pending);
+    const reviewed = engine.reviewSlip("G1", pending.id, "not_slip");
+    assert.equal(reviewed.ok, true);
+    assert.match(reviewed.messages[0] && reviewed.messages[0].type === "text" ? reviewed.messages[0].text : "", /စလစ်မဟုတ်/);
+    assert.equal(store.groups()[0].slips.find((slip) => slip.id === pending.id)?.status, "not_slip");
+    assert.equal(engine.reviewSlip("G1", pending.id, "paid").ok, false);
     assert.equal(store.getChat("U-tenant")?.relationship, "tenant");
     await group("#bank clear");
     await group("#qr clear");

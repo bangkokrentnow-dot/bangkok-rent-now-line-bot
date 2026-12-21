@@ -75,12 +75,11 @@
           <li>In LINE Official Account Manager, turn off the default auto-reply so customers are not answered twice.</li>
           <li>Come back here and tap <strong>Install rich menu</strong>. The six buttons are Find a Room, Book a Viewing, Contact Agent, TM30, Repairs, and Lease &amp; Move-out.</li>
           <li>Optional: <strong>GOOGLE_SHEETS_API_KEY</strong> or <strong>GOOGLE_SERVICE_ACCOUNT_JSON</strong> for the live sheet. Add a <strong>Posted Date</strong> column (YYYY-MM-DD). Without a date, a row stays off the customer list.</li>
-          <li>Optional: <strong>OPENAI_API_KEY</strong> or <strong>XAI_API_KEY</strong> for AI answers, and <strong>TELEGRAM_BOT_TOKEN</strong> plus <strong>TELEGRAM_CHAT_ID</strong> for @BRNCustomerAlertsBot.</li>
+          <li>Optional: <strong>OPENAI_API_KEY</strong> or <strong>XAI_API_KEY</strong> for AI answers.</li>
           <li>Set <strong>ADMIN_TOKEN</strong> before sharing this desk. The webhook stays public so LINE can reach it. The desk does not.</li>
         </ol>
         <div class="actions">
           <button type="button" id="install-menu" class="gold">Install rich menu</button>
-          <button type="button" id="register-telegram" class="ghost">Register Telegram webhook</button>
           <button type="button" id="refresh-sheet" class="ghost">Refresh sheet</button>
         </div>
         <p id="setup-note" class="fine" aria-live="polite"></p>
@@ -154,6 +153,7 @@
       <article class="card" id="rooms-banner"></article>
       <div id="room-list" class="stack"></div>
       <h2 class="section-title">Tenant groups</h2>
+      <p id="group-note" class="fine" aria-live="polite"></p>
       <div id="group-list" class="stack"></div>
     </section>
   </main>

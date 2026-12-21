@@ -4,6 +4,7 @@ const state = {
   filter: "all",
   userId: localStorage.getItem("brn-sim-user") || "sim-owner",
   paused: false,
+  groups: [],
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -56,7 +57,6 @@ async function loadStatus() {
     ["LINE", lineOn, lineOn ? "Secret and token are set" : "Add the channel secret and access token"],
     ["Google Sheet", sheet.configured && !sheet.error, sheet.configured ? `${sheet.source} · ${sheet.visible} visible` : "Sample list in the simulator"],
     ["AI", status.aiConfigured, status.aiConfigured ? status.connections.ai.provider : "No API key yet"],
-    ["Telegram", status.connections.telegram.configured, status.connections.telegram.configured ? "Alerts can be sent" : "Token or chat id missing"],
   ];
   $("#status-grid").innerHTML = cards
     .map(
@@ -75,7 +75,12 @@ async function loadStatus() {
 }
 
 async function loadAlerts() {
-  const [{ alerts }, { customers }] = await Promise.all([api("/api/admin/alerts"), api("/api/admin/customers")]);
+  const [{ alerts }, { customers }, { groups }] = await Promise.all([
+    api("/api/admin/alerts"),
+    api("/api/admin/customers"),
+    api("/api/admin/groups"),
+  ]);
+  state.groups = groups;
   const shown = alerts.filter((alert) => state.filter === "all" || alert.type === state.filter);
   $("#alert-list").innerHTML = shown.length
     ? shown.map(renderAlert).join("")
@@ -94,15 +99,35 @@ async function loadAlerts() {
     : `<article class="card"><p>No customer chats yet.</p></article>`;
 }
 
+function pendingSlip(alert) {
+  const groupId = alert.payload?.groupId;
+  const slipId = alert.payload?.slipId;
+  if (!alert.payload?.slip || !groupId || !slipId) return null;
+  const group = (state.groups || []).find((item) => item.id === groupId);
+  const slip = group?.slips?.find((item) => item.id === slipId);
+  if (!slip || slip.status !== "pending") return null;
+  return { groupId, slipId };
+}
+
+function slipActions(groupId, slipId) {
+  return `<div class="actions">
+    <button type="button" class="gold" data-slip-group="${escapeHtml(groupId)}" data-slip="${escapeHtml(slipId)}" data-verdict="paid">Paid</button>
+    <button type="button" data-slip-group="${escapeHtml(groupId)}" data-slip="${escapeHtml(slipId)}" data-verdict="not_slip">Not a slip</button>
+  </div>`;
+}
+
 function renderAlert(alert) {
   const viewing = alert.type === "VIEWING REQUEST" && alert.status === "open";
+  const slip = pendingSlip(alert);
   const actions = viewing
     ? `<div class="actions">
-        <button type="button" class="gold" data-act="confirm" data-id="${escapeHtml(alert.id)}">Confirm time</button>
+        <button type="button" class="gold" data-act="confirm" data-id="${escapeHtml(alert.id)}">Confirm</button>
         <button type="button" data-act="other-time" data-id="${escapeHtml(alert.id)}">Other time</button>
         <button type="button" data-act="not-available" data-id="${escapeHtml(alert.id)}">Not available</button>
       </div>`
-    : "";
+    : slip
+      ? slipActions(slip.groupId, slip.slipId)
+      : "";
   return `<article class="alert">
     <div class="alert-head"><h3>${escapeHtml(alert.title)}</h3><span class="tag">${escapeHtml(alert.status)}</span></div>
     <p class="fine">${escapeHtml(alert.userId)} · ${escapeHtml(new Date(alert.createdAt).toLocaleString())}${alert.profileMissing ? " · profile missing" : ""}</p>
@@ -141,11 +166,23 @@ async function loadRooms() {
             <p class="fine">Start ${escapeHtml(group.rent?.start || "—")} · end ${escapeHtml(group.rent?.end || "—")} · ${escapeHtml(group.rent?.name || "no name")} · ${escapeHtml(group.rent?.lang || "en")}</p>
             <p>Bank: ${escapeHtml(group.bank || "—")} · QR: ${group.qrImageId ? "saved" : "none"}</p>
             <p class="fine">Tenants ${escapeHtml((group.tenants || []).join(", ") || "—")}<br>Owners ${escapeHtml((group.owners || []).join(", ") || "—")}</p>
-            <p class="fine">Slips: ${escapeHtml((group.slips || []).map((slip) => slip.status).join(", ") || "none")}</p>
+            ${renderSlips(group)}
           </article>`,
         )
         .join("")
-    : `<article class="card"><p>No tenant group commands yet. In the room group, send #room, #rent, #bank, #qr, #tenant, or #owner.</p></article>`;
+    : `<article class="card"><p>No tenant group commands yet. In the room group, send #room, #rent, #bank, #qr, #tenant, or #owner. Mark a payment photo Paid or Not a slip here.</p></article>`;
+}
+
+function renderSlips(group) {
+  const slips = group.slips || [];
+  if (!slips.length) return `<p class="fine">Slips: none</p>`;
+  return slips
+    .map((slip) => {
+      const when = slip.at ? new Date(slip.at).toLocaleString() : "";
+      const actions = slip.status === "pending" ? slipActions(group.id, slip.id) : "";
+      return `<div class="slip"><p class="fine">Slip · ${escapeHtml(slip.status)} · ${escapeHtml(when)}</p>${actions}</div>`;
+    })
+    .join("");
 }
 
 function addBubble(className, node) {
@@ -256,15 +293,6 @@ $("#install-menu").addEventListener("click", async () => {
   }
 });
 
-$("#register-telegram").addEventListener("click", async () => {
-  try {
-    const result = await api("/api/admin/telegram/webhook", { method: "POST", body: "{}" });
-    $("#setup-note").textContent = `Telegram webhook set to ${result.url}`;
-  } catch (error) {
-    $("#setup-note").textContent = error.message;
-  }
-});
-
 $("#refresh-sheet").addEventListener("click", async () => {
   try {
     const result = await api("/api/admin/listings/refresh", { method: "POST", body: "{}" });
@@ -312,6 +340,23 @@ document.body.addEventListener("click", async (event) => {
   if (!button) return;
   if (button.dataset.postback) {
     await simulate({ postback: button.dataset.postback }, button.textContent.trim());
+    return;
+  }
+  if (button.dataset.slip && button.dataset.verdict) {
+    const note = button.dataset.verdict === "paid" ? "Marked paid." : "Marked as not a slip.";
+    try {
+      await api(
+        `/api/admin/groups/${encodeURIComponent(button.dataset.slipGroup)}/slips/${encodeURIComponent(button.dataset.slip)}`,
+        { method: "POST", body: JSON.stringify({ verdict: button.dataset.verdict }) },
+      );
+      $("#alert-note").textContent = note;
+      $("#group-note").textContent = note;
+    } catch (error) {
+      $("#alert-note").textContent = error.message;
+      $("#group-note").textContent = error.message;
+    }
+    await loadAlerts();
+    if (state.tab === "rooms") await loadRooms();
     return;
   }
   if (button.dataset.act && button.dataset.id) {

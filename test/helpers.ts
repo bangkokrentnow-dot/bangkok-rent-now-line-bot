@@ -17,7 +17,6 @@ export function testContext(options?: { ai?: AiClient; aiEnabled?: boolean; inve
     clock: () => now,
     getInventory: async () => inventory,
     ai: options?.ai || { async answer() { return { text: "", escalate: true }; } },
-    telegram: { async send() {} },
     aiEnabled: () => options?.aiEnabled ?? false,
   });
   return {

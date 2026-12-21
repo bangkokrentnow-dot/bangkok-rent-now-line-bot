@@ -10,7 +10,6 @@ import { customerVisible, visibilityOf } from "./listings/search.js";
 import { forChannel, ListingsService } from "./listings/sheets.js";
 import { installRichMenu, lineEventToInbound, linePush, lineReply, toLineMessages, verifyLineSignature } from "./line.js";
 import { createStore, type Store } from "./store.js";
-import { answerCallback, createTelegramClient, parseTelegramCallback, registerTelegramWebhook } from "./telegram.js";
 import {
   aiConfigured,
   DEFAULT_SHEET_ID,
@@ -79,7 +78,6 @@ export function createApp(opts: CreateAppOptions = {}) {
     clock,
     getInventory: async (channel: Channel) => forChannel(await listings.get(), channel, env.ALLOW_SAMPLE_ON_LINE === "true"),
     ai: createAiClient(env, fetchImpl),
-    telegram: createTelegramClient(env, fetchImpl),
     aiEnabled: () => effectiveAi(env, store.settings().aiAutoReply),
   });
 
@@ -153,40 +151,6 @@ export function createApp(opts: CreateAppOptions = {}) {
   );
 
   app.post(
-    "/api/webhook/telegram",
-    express.json({ limit: "1mb" }),
-    asyncRoute(async (req, res) => {
-      if (env.TELEGRAM_WEBHOOK_SECRET && req.get("x-telegram-bot-api-secret-token") !== env.TELEGRAM_WEBHOOK_SECRET) {
-        res.status(401).json({ ok: false });
-        return;
-      }
-      const callback = req.body?.callback_query as { id?: string; data?: string } | undefined;
-      if (callback?.data && callback.id) {
-        const parsed = parseTelegramCallback(String(callback.data));
-        let note = "Saved";
-        if (parsed?.kind === "confirm") {
-          const result = await engine.confirmViewing(parsed.alertId);
-          await pushToLine(result, req);
-          note = result.ok ? "Confirmed" : "Not a viewing";
-        } else if (parsed?.kind === "other") {
-          const result = await engine.otherTime(parsed.alertId);
-          await pushToLine(result, req);
-          note = result.ok ? "Asked for another time" : "Not a viewing";
-        } else if (parsed?.kind === "unavailable") {
-          const result = await engine.notAvailable(parsed.alertId);
-          await pushToLine(result, req);
-          note = result.ok ? "Sent other rooms" : "Not a viewing";
-        } else if (parsed?.kind === "pause") {
-          engine.setPaused(parsed.userId, true);
-          note = "Paused for 12 hours";
-        }
-        await answerCallback(env, fetchImpl, callback.id, note);
-      }
-      res.json({ ok: true });
-    }),
-  );
-
-  app.post(
     "/api/admin/login",
     express.json({ limit: "32kb" }),
     (req, res) => {
@@ -250,7 +214,6 @@ export function createApp(opts: CreateAppOptions = {}) {
             configured: aiConfigured(env),
             provider: env.AI_PROVIDER || (env.OPENAI_API_KEY ? "openai" : env.XAI_API_KEY ? "xai" : null),
           },
-          telegram: { configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) },
         },
         problems: engine.problems,
       });
@@ -394,6 +357,26 @@ export function createApp(opts: CreateAppOptions = {}) {
   });
 
   app.post(
+    "/api/admin/groups/:id/slips/:slipId",
+    asyncRoute(async (req, res) => {
+      const verdict = req.body?.verdict;
+      if (verdict !== "paid" && verdict !== "not_slip") {
+        res.status(400).json({ error: "verdict must be paid or not_slip" });
+        return;
+      }
+      const result = engine.reviewSlip(req.params.id, req.params.slipId, verdict);
+      if (result.ok && result.groupId && result.messages.length && env.LINE_CHANNEL_ACCESS_TOKEN) {
+        try {
+          await linePush(fetchImpl, env.LINE_CHANNEL_ACCESS_TOKEN, result.groupId, toLineMessages(result.messages));
+        } catch (error) {
+          engine.problems.unshift(error instanceof Error ? error.message.slice(0, 240) : "LINE push failed");
+        }
+      }
+      res.status(result.ok ? 200 : 404).json(result);
+    }),
+  );
+
+  app.post(
     "/api/admin/simulate",
     asyncRoute(async (req, res) => {
       const userId = String(req.body?.userId || "sim-owner");
@@ -448,15 +431,6 @@ export function createApp(opts: CreateAppOptions = {}) {
       const image = fs.readFileSync(imagePath);
       const richMenuId = await installRichMenu(fetchImpl, env.LINE_CHANNEL_ACCESS_TOKEN, image);
       res.json({ ok: true, richMenuId });
-    }),
-  );
-
-  app.post(
-    "/api/admin/telegram/webhook",
-    asyncRoute(async (req, res) => {
-      const url = `${publicBase(req, env)}/api/webhook/telegram`;
-      await registerTelegramWebhook(env, fetchImpl, url);
-      res.json({ ok: true, url });
     }),
   );
 
