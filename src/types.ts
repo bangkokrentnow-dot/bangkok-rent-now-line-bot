@@ -77,6 +77,8 @@ export type Listing = {
   /** From Search Index. Used for matching, not shown to the customer. */
   area?: string;
   searchText?: string;
+  /** Sheet1 Location and Zone. Used for matching, not shown to the customer. */
+  location?: string;
   petFriendly?: boolean;
 };
 

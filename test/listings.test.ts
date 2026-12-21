@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildSampleListings } from "../src/listings/sample.js";
-import { customerVisible, mentionsPets, parseSearch, prefersShortLease, searchRooms, toCard, visibilityOf } from "../src/listings/search.js";
+import { AREA_ZONE_BUTTONS, customerVisible, matchesArea, mentionsPets, parseSearch, prefersShortLease, searchRooms, tidyRemark, toCard, visibilityOf } from "../src/listings/search.js";
 import {
   ListingsService,
   isPetFriendlyListing,
@@ -86,8 +86,10 @@ describe("listing rules", () => {
 
   it("uses the sample list for Asoke, low budget, and hidden rows", () => {
     const rooms = buildSampleListings(now);
+    const phrom = searchRooms(rooms, { area: "Phrom Phong", budget: 20000, roomType: "1br" }, now);
+    assert.deepEqual(phrom.shown.map((room) => room.code), ["BKKN-19000"]);
     const asoke = searchRooms(rooms, { area: "Asoke", budget: 20000, roomType: "1br" }, now);
-    assert.deepEqual(asoke.shown.map((room) => room.code), ["BKKN-19000"]);
+    assert.equal(asoke.shown.some((room) => room.code === "BKKN-19000"), false);
     const low = searchRooms(rooms, { budget: 5000, roomType: "studio" }, now);
     assert.equal(low.kind, "low_budget");
     assert.equal(low.floorPrice, 11000);
@@ -289,6 +291,62 @@ describe("listing rules", () => {
     assert.equal(inventory.rooms[0]?.condoName, "Quintara");
     assert.equal(inventory.rooms[0]?.postedAt?.slice(0, 10), "2026-12-20");
     assert.equal(customerVisible(inventory.rooms[0]!, now), true);
+  });
+
+  it("keeps Phra Ram 9 away from Phra Khanong and other Rama roads", () => {
+    const posted = "2026-12-18T00:00:00.000Z";
+    const link = "https://facebook.com/p/1";
+    const base = {
+      price: 20000,
+      layout: "1BR",
+      sqm: "30",
+      ownerAgent: "Owner",
+      status: "Available",
+      myPostLink: link,
+      originalLink: "",
+      contact: "",
+      remark: "",
+      video: "",
+      photoUrl: "",
+      sourceKey: "",
+      rentedDate: "",
+      postedAt: posted,
+    };
+    const rooms = [
+      { ...base, code: "RAM9", condoName: "TC Green", station: "MRT Phra Ram 9", sourceKey: "RAM9" },
+      { ...base, code: "ASPIRE", condoName: "Aspire Sukhumvit-Rama 4", station: "BTS Phra Khanong", sourceKey: "ASPIRE" },
+      { ...base, code: "RAMA4", condoName: "Rama 4 House", station: "Rama 4", sourceKey: "RAMA4" },
+      { ...base, code: "ASOK", condoName: "Asok House", station: "BTS Asok", area: "Sukhumvit", sourceKey: "ASOK" },
+      { ...base, code: "SALA", condoName: "Sala House", station: "BTS Sala Daeng", area: "Silom", sourceKey: "SALA" },
+      { ...base, code: "ASOK9", condoName: "Life Asoke-Rama 9", station: "MRT Phra Ram 9", sourceKey: "ASOK9" },
+    ];
+    for (const query of ["MRT Phra Ram 9", "Phra Ram 9", "Rama 9", "พระราม 9"]) {
+      const shown = searchRooms(rooms, { area: query }, now).shown.map((room) => room.code);
+      assert.deepEqual(shown.sort(), ["ASOK9", "RAM9"], query);
+      assert.equal(shown.includes("ASPIRE"), false, query);
+      assert.equal(shown.includes("RAMA4"), false, query);
+    }
+    const khanong = searchRooms(rooms, { area: "BTS Phra Khanong" }, now).shown.map((room) => room.code);
+    assert.deepEqual(khanong, ["ASPIRE"]);
+    assert.equal(matchesArea(rooms[0], "BTS Phra Khanong"), false);
+    assert.equal(matchesArea(rooms[1], "Sukhumvit"), true);
+    assert.equal(matchesArea(rooms[0], "Sukhumvit"), false);
+    assert.equal(matchesArea(rooms[3], "Sukhumvit"), true);
+    assert.equal(matchesArea(rooms[4], "Sathorn / Silom"), true);
+    assert.equal(matchesArea(rooms[1], "Sathorn / Silom"), false);
+    assert.equal(matchesArea(rooms[4], "Rama 9"), false);
+    assert.equal(tidyRemark(". 19,000-20,000 negotiable"), "19,000-20,000 negotiable");
+    const card = toCard({ ...rooms[0], remark: ". 19,000-20,000 negotiable" });
+    assert.match(card?.note || "", /^19,000-20,000 negotiable/);
+    assert.equal(card?.note.startsWith("."), false);
+  });
+
+  it("offers the broad area zones before individual stations", () => {
+    assert.deepEqual(
+      AREA_ZONE_BUTTONS.map((zone) => zone.label),
+      ["Sukhumvit", "Sathorn / Silom", "Rama 9", "Ratchada/Huai Khwang", "Ari / Phaya Thai", "Bang Na / On Nut"],
+    );
+    assert.equal([...AREA_ZONE_BUTTONS[3].label].length <= 20, true);
   });
 
   it("builds a six-button rich menu", () => {

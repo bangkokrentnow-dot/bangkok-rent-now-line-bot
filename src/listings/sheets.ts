@@ -93,6 +93,17 @@ function cell(value: unknown): string {
   return String(value).trim();
 }
 
+function placeColumns(headers: string[], row: unknown[]): string {
+  const parts: string[] = [];
+  headers.forEach((header, index) => {
+    const key = header.trim().toLowerCase();
+    if (key !== "location" && key !== "zone") return;
+    const value = cell(row[index]);
+    if (value) parts.push(value);
+  });
+  return parts.join(" ");
+}
+
 /** RFC 4180 CSV: quoted commas, escaped quotes, and newlines inside quotes. */
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -305,6 +316,7 @@ export function parseSheetValues(values: unknown[][]): Listing[] {
       rentedDate: read("rentedDate"),
       postedAt: parsePosted(read("posted"), sourceKey),
       petFriendly: isPetFriendlyListing("", read("remark"), ""),
+      location: placeColumns(headers, row),
     });
   }
   return listings;

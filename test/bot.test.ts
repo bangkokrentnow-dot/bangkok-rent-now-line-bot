@@ -32,10 +32,10 @@ describe("customer bot", () => {
     assert.match(textOf(burmese), /မြန်မာ/);
   });
 
-  it("finds an Asoke 1BR under 20k and hides owner details", async () => {
+  it("finds a Phrom Phong 1BR under 20k and hides owner details", async () => {
     const { engine, store } = testContext();
     await chooseLanguage(engine, "u2");
-    const result = await engine.handle(inbound("u2", { text: "Asoke 1BR 20k" }));
+    const result = await engine.handle(inbound("u2", { text: "Phrom Phong 1BR 20k" }));
     const blob = JSON.stringify(result.messages);
     assert.match(blob, /Quintara Phume/);
     assert.equal(blob.includes("Life One"), false);
@@ -319,10 +319,12 @@ describe("customer bot", () => {
     assert.equal(/please wait/i.test(text), false);
     assert.match(text, /Which BTS\/MRT area are you looking for/);
     const blob = JSON.stringify(english.messages);
-    assert.match(blob, /action=area/);
-    assert.match(blob, /action=find/);
-    assert.match(blob, /action=viewing/);
-    assert.match(blob, /action=contact/);
+    assert.match(blob, /Sukhumvit/);
+    assert.match(blob, /Sathorn%20%2F%20Silom|Sathorn \/ Silom/);
+    assert.match(blob, /Rama 9/);
+    assert.match(blob, /Bang Na \/ On Nut|Bang%20Na/);
+    assert.match(blob, /action=area&value=/);
+    assert.match(blob, /Any Area/);
     const again = await engine.handle(inbound("greet", { text: "Hi" }));
     assert.match(textOf(again), /Which BTS\/MRT area are you looking for/);
     assert.equal(/please wait/i.test(textOf(again)), false);

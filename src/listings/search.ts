@@ -4,24 +4,118 @@ import type { ContractChoice, Listing, RoomCard, RoomType, RoomTypeChoice, Searc
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FRESH_MS = 14 * DAY_MS;
 
-const AREA_GROUPS: string[][] = [
-  ["asoke", "asok", "phrom phong", "phloen chit", "ploenchit", "sukhumvit 21", "sukhumvit 23", "wireless"],
-  ["thong lo", "thonglor", "sukhumvit 38", "sukhumvit 53", "sukhumvit 55", "phra khanong", "ekkamai"],
-  ["on nut", "onnut", "udom suk", "sukhumvit 77", "sukhumvit 81", "punnawithi"],
-  ["bang na", "bangna", "bearing", "eastgate", "eastpoint", "bang chak"],
-  ["sathorn", "taksin", "wongwian yai"],
-  ["rama 9", "rama9", "phra ram 9", "ratchada", "huai khwang"],
-  ["srinakarin", "suan luang"],
-  ["ramkhamhaeng", "lam sali", "lamsali"],
-  ["ladprao", "sena nikhom", "wanghin"],
-  ["hua mak"],
-  ["kaset", "nawamin"],
+/** Spelling variants of one station or road. Nearby stations are not grouped together. */
+const PLACE_ALIASES: string[][] = [
+  ["asok", "asoke", "อโศก"],
+  ["phrom phong", "phromphong", "พร้อมพงษ์"],
+  ["thong lo", "thonglor", "ทองหล่อ"],
+  ["ekkamai", "เอกมัย"],
+  ["phra khanong", "พระโขนง"],
+  ["on nut", "onnut", "อ่อนนุช"],
+  ["bang chak", "บางจาก"],
+  ["punnawithi", "ปุณณวิถี"],
+  ["udom suk", "udomsuk", "อุดมสุข"],
+  ["bang na", "bangna", "บางนา"],
+  ["bearing", "แบริ่ง"],
+  ["phloen chit", "ploenchit", "ploen chit", "เพลินจิต"],
+  ["nana", "นานา"],
+  ["chit lom", "chidlom", "ชิดลม"],
+  ["siam", "สยาม"],
+  ["sala daeng", "ศาลาแดง"],
+  ["silom", "si lom", "สีลม"],
+  ["saphan taksin", "taksin", "สะพานตากสิน"],
+  ["krung thon buri"],
+  ["wongwian yai", "วงเวียนใหญ่"],
+  ["pho nimit"],
+  ["talat phlu"],
+  ["wutthakat"],
+  ["bang wa"],
+  ["national stadium"],
+  ["ratchadamri"],
+  ["chong nonsi"],
+  ["surasak", "สุรศักดิ์"],
+  ["saint louis", "st louis"],
+  ["khlong toei", "คลองเตย"],
+  ["queen sirikit", "queen sirikit national convention center"],
+  ["lumphini", "ลุมพินี"],
+  ["sam yan"],
+  ["hua lamphong"],
+  ["wat mangkon"],
+  ["sam yot"],
+  ["sanam chai"],
+  ["itsaraphap"],
+  ["phetchaburi", "เพชรบุรี"],
+  ["sukhumvit mrt"],
+  ["rama 9", "rama9", "phra ram 9", "phraram 9", "พระราม 9", "พระราม9"],
+  ["rama 8", "rama8", "phra ram 8", "พระราม 8"],
+  ["rama 4", "rama4", "phra ram 4", "พระราม 4", "พระราม4"],
+  ["rama 3", "rama3", "phra ram 3", "พระราม 3"],
+  ["rama 2", "rama2", "phra ram 2", "พระราม 2"],
+  ["ratchadaphisek", "ratchada", "รัชดา"],
+  ["huai khwang", "ห้วยขวาง"],
+  ["sutthisan"],
+  ["rattanakosin"],
+  ["lat phrao", "ladprao", "ลาดพร้าว"],
+  ["phahon yothin", "phahonyothin"],
+  ["chatuchak", "mo chit", "หมอชิต", "จตุจักร"],
+  ["ari", "อารีย์"],
+  ["saphan khwai", "สะพานควาย"],
+  ["sena nikhom", "เสนานิคม"],
+  ["kaset", "เกษตรศาสตร์"],
+  ["nawamin", "นวมินทร์"],
+  ["ramkhamhaeng", "รามคำแหง"],
+  ["hua mak", "หัวหมาก"],
+  ["srinakarin", "ศรีนครินทร์"],
+  ["samrong", "สำโรง"],
+  ["sathorn", "sathon", "สาทร"],
+  ["phaya thai", "phayathai", "พญาไท"],
 ];
 
+/** Broad first-step zones. These apply only when the customer picks the zone, not when they name one station. */
+const ZONE_STATIONS: Record<string, string[]> = {
+  sukhumvit: ["nana", "asok", "phrom phong", "thong lo", "ekkamai", "phra khanong", "on nut", "bang chak", "punnawithi", "udom suk", "phloen chit", "chit lom"],
+  "sathorn silom": ["sathorn", "silom", "sala daeng", "chong nonsi", "surasak", "saphan taksin", "saint louis"],
+  "rama 9": ["rama 9", "asoke rama 9", "asok rama 9"],
+  "ratchada huai khwang": ["ratchada", "huai khwang", "sutthisan"],
+  "ari phaya thai": ["ari", "phaya thai", "saphan khwai"],
+  "bang na on nut": ["bang na", "on nut", "bearing", "udom suk", "bang chak", "punnawithi"],
+};
+
+export const AREA_ZONE_BUTTONS = [
+  { label: "Sukhumvit", query: "Sukhumvit" },
+  { label: "Sathorn / Silom", query: "Sathorn / Silom" },
+  { label: "Rama 9", query: "Rama 9" },
+  { label: "Ratchada/Huai Khwang", query: "Ratchada / Huai Khwang" },
+  { label: "Ari / Phaya Thai", query: "Ari / Phaya Thai" },
+  { label: "Bang Na / On Nut", query: "Bang Na / On Nut" },
+] as const;
+
+const GENERIC_TOKENS = new Set([
+  "phra",
+  "ram",
+  "rama",
+  "bts",
+  "mrt",
+  "arl",
+  "bang",
+  "sukhumvit",
+  "station",
+  "road",
+  "soi",
+  "khlong",
+]);
+
 export function norm(value: string): string {
-  return value
+  const folded = value
     .toLowerCase()
-    .replace(/\b(bts|mrt|arl|station)\b/g, " ")
+    .replace(/[๐-๙]/g, (digit) => String("๐๑๒๓๔๕๖๗๘๙".indexOf(digit)));
+  return folded
+    .replace(/\brama\s+ix\b/g, "rama 9")
+    .replace(/\brama\s+viii\b/g, "rama 8")
+    .replace(/\brama\s+iv\b/g, "rama 4")
+    .replace(/\brama\s+iii\b/g, "rama 3")
+    .replace(/\brama\s+ii\b/g, "rama 2")
+    .replace(/\b(bts|mrt|arl|airport rail link|station)\b/g, " ")
     .replace(/[^a-z0-9\u0e00-\u0e7f\u1000-\u109f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -78,27 +172,74 @@ export function customerVisible(listing: Listing, now: Date): boolean {
   return visibilityOf(listing, now).visible;
 }
 
-function aliasHit(area: string, alias: string): boolean {
-  if (area === alias) return true;
-  if (alias.length >= 4 && area.includes(alias)) return true;
-  return area.split(" ").includes(alias);
+function containsPhrase(hay: string, phrase: string): boolean {
+  if (!phrase) return false;
+  return ` ${hay} `.includes(` ${phrase} `);
+}
+
+function containsAlias(hay: string, alias: string): boolean {
+  if (containsPhrase(hay, alias)) return true;
+  if (!/\d/.test(alias)) return false;
+  const compactHay = hay.replace(/\s+/g, "");
+  const compactAlias = alias.replace(/\s+/g, "");
+  return new RegExp(`${compactAlias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`).test(compactHay);
+}
+
+function groupsFor(area: string): string[][] {
+  return PLACE_ALIASES.filter((group) => group.some((alias) => containsAlias(area, alias)));
+}
+
+function isGenericQuery(area: string): boolean {
+  const specific = area
+    .split(" ")
+    .filter((token) => token && !GENERIC_TOKENS.has(token) && !/^\d+$/.test(token));
+  return specific.length === 0;
+}
+
+function placeHay(listing: Listing): string {
+  return norm(
+    [listing.station, listing.area, listing.location, listing.condoName, listing.searchText].filter(Boolean).join(" "),
+  );
+}
+
+function phrasesForZone(key: string): string[] {
+  const names = ZONE_STATIONS[key] ?? [];
+  const phrases = new Set<string>();
+  for (const name of names) {
+    const normalized = norm(name);
+    const group = PLACE_ALIASES.find((aliases) => aliases.includes(normalized));
+    if (group) group.forEach((alias) => phrases.add(alias));
+    else if (normalized) phrases.add(normalized);
+  }
+  return [...phrases];
+}
+
+function matchesZone(listing: Listing, area: string): boolean | null {
+  if (!ZONE_STATIONS[area]) return null;
+  const hay = placeHay(listing);
+  if (phrasesForZone(area).some((alias) => containsAlias(hay, alias))) return true;
+  if (area === "sukhumvit") {
+    const fields = [listing.station, listing.area, listing.location].map((value) => norm(value || ""));
+    if (fields.includes("sukhumvit")) return true;
+  }
+  return false;
 }
 
 export function matchesArea(listing: Listing, areaRaw: string | undefined): boolean {
   if (!areaRaw || !areaRaw.trim()) return true;
   const area = norm(areaRaw);
   if (!area) return true;
-  const hay = norm(`${listing.station} ${listing.condoName} ${listing.area || ""} ${listing.searchText || ""}`);
+  const zone = matchesZone(listing, area);
+  if (zone != null) return zone;
+  const hay = placeHay(listing);
   if (!hay) return false;
-  if (hay.includes(area)) return true;
-  const groups = AREA_GROUPS.filter((group) => group.some((alias) => aliasHit(area, alias)));
+  const groups = groupsFor(area);
   if (groups.length) {
     const aliases = new Set(groups.flat());
-    if ([...aliases].some((alias) => hay.includes(alias))) return true;
+    return [...aliases].some((alias) => containsAlias(hay, alias));
   }
-  const tokens = area.split(" ").filter((token) => token.length >= 4);
-  if (tokens.length && tokens.every((token) => hay.includes(token))) return true;
-  return false;
+  if (isGenericQuery(area)) return false;
+  return containsPhrase(hay, area);
 }
 
 function matchesType(listing: Listing, roomType: RoomTypeChoice | undefined): boolean {
@@ -227,7 +368,7 @@ export function similarRooms(all: Listing[], code: string, now: Date): Listing[]
 export function toCard(listing: Listing, secrets?: string[]): RoomCard | null {
   if (listing.price == null) return null;
   const bag = secrets || collectSecrets([listing]);
-  const noteBody = customerSafeText(listing.remark, bag);
+  const noteBody = tidyRemark(customerSafeText(listing.remark, bag));
   const note = [listing.petFriendly ? "🐾 Pet-friendly" : "", noteBody].filter(Boolean).join("\n");
   return {
     code: listing.code,
@@ -240,6 +381,10 @@ export function toCard(listing: Listing, secrets?: string[]): RoomCard | null {
     photoUrl: /^https:\/\/\S+$/i.test(listing.photoUrl.trim()) ? listing.photoUrl.trim() : "",
     note: note.length > 140 ? `${note.slice(0, 137)}…` : note,
   };
+}
+
+export function tidyRemark(text: string): string {
+  return text.replace(/^(?:[\s.。,，、:;·•\-–—|/]+)+/u, "").trim();
 }
 
 export function parseContract(text: string): ContractChoice | null {

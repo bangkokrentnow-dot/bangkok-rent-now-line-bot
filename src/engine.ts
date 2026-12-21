@@ -1,6 +1,6 @@
 import { collectSecrets, customerSafeText, digitCount } from "./redact.js";
 import {
-  areaSuggestions,
+  AREA_ZONE_BUTTONS,
   baht,
   customerVisible,
   describeQuery,
@@ -1193,18 +1193,13 @@ export class BotEngine {
   }
 
   private async areaQuestion(chat: ChatRecord): Promise<OutMessage> {
-    const inventory = await this.loadInventory(this.channelFor(chat));
-    const areas = inventory.blocked ? [] : areaSuggestions(inventory.rooms, this.now());
     return {
       type: "text",
       text: t(chat.language, "find_area"),
       quickReplies: [
-        ...areas.map((area) => this.qrLabel(area, `action=area&value=${encodeURIComponent(area)}`)),
+        ...AREA_ZONE_BUTTONS.map((zone) => this.qrLabel(zone.label, `action=area&value=${encodeURIComponent(zone.query)}`)),
         this.qr(chat, "qr_any_area", {}, "action=area&value="),
         this.qr(chat, "qr_pets", {}, "action=pets"),
-        this.qr(chat, "menu_find", {}, "action=find"),
-        this.qr(chat, "menu_viewing", {}, "action=viewing"),
-        this.qr(chat, "menu_contact", {}, "action=contact"),
       ],
     };
   }

@@ -138,7 +138,7 @@ describe("http app", () => {
       const search = await fetch(`${openServer.base}/api/admin/simulate`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ userId: "sim-desk", text: "Asoke 1BR 30k" }),
+        body: JSON.stringify({ userId: "sim-desk", text: "Phrom Phong 1BR 30k" }),
       });
       const found = await search.json();
       const customer = JSON.stringify({ messages: found.messages, lineMessages: found.lineMessages });
