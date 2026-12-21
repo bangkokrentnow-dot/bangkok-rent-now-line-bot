@@ -654,8 +654,25 @@ export function toCard(listing: Listing, secrets?: string[]): RoomCard | null {
   };
 }
 
+const INTERNAL_NOTE_SOURCE = "\\b(?:sic[- ]+sheet|co[-\\s]?agent|internal|sheet|owner)\\b";
+
+/** Drop source tags such as "SIC sheet" before a remark is shown on a customer card. */
+export function hideInternalNotes(text: string): string {
+  const pattern = new RegExp(INTERNAL_NOTE_SOURCE, "gi");
+  if (!pattern.test(text)) return text;
+  pattern.lastIndex = 0;
+  return text
+    .replace(pattern, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;])/g, "$1")
+    .replace(/(?:,\s*){2,}/g, ", ")
+    .replace(/(?:^[\s,;|/·•\-–—.。]+)|(?:[\s,;|/·•\-–—.。]+$)/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 export function tidyRemark(text: string): string {
-  return text.replace(/^(?:[\s.。,，、:;·•\-–—|/]+)+/u, "").trim();
+  return hideInternalNotes(text).replace(/^(?:[\s.。,，、:;·•\-–—|/]+)+/u, "").trim();
 }
 
 export function parseContract(text: string): ContractChoice | null {

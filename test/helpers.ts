@@ -1,13 +1,14 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createAiClient, type AiClient } from "../src/ai.js";
+import type { CeoClient } from "../src/ceo.js";
 import { createApp, type CreateAppOptions } from "../src/app.js";
 import { BotEngine } from "../src/engine.js";
 import { buildSampleListings } from "../src/listings/sample.js";
 import { createStore } from "../src/store.js";
 import type { HandleResult, Inbound, Inventory } from "../src/types.js";
 
-export function testContext(options?: { ai?: AiClient; aiEnabled?: boolean; inventory?: Inventory }) {
+export function testContext(options?: { ai?: AiClient; aiEnabled?: boolean; inventory?: Inventory; ceo?: CeoClient }) {
   let now = new Date("2026-12-21T10:00:00.000Z");
   const store = createStore(null);
   const rooms = options?.inventory?.rooms || buildSampleListings(now);
@@ -18,6 +19,7 @@ export function testContext(options?: { ai?: AiClient; aiEnabled?: boolean; inve
     getInventory: async () => inventory,
     ai: options?.ai || { async answer() { return { text: "", escalate: true }; } },
     aiEnabled: () => options?.aiEnabled ?? false,
+    ceo: options?.ceo,
   });
   return {
     engine,

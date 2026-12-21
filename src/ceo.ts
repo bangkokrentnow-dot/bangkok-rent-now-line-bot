@@ -1,3 +1,4 @@
+import type { CustomerDetails } from "./customerDetails.js";
 import type { AppEnv, Lang } from "./types.js";
 
 type FetchLike = typeof fetch;
@@ -14,24 +15,60 @@ export type CeoEscalation = {
   timestamp: string;
 };
 
+export type ViewingBookingEvent = {
+  eventType: "viewing_booking";
+  roomCode: string;
+  condoName: string;
+  price: number | null;
+  location: string;
+  preferredTime: string;
+  contractLength: string;
+  customerDetails: CustomerDetails;
+  rawDetailsReply: string;
+  lineUserId: string;
+  language: Lang | null;
+  createdAt: string;
+};
+
 export type CeoClient = {
   notify(event: CeoEscalation): Promise<void>;
+  notifyViewing(event: ViewingBookingEvent): Promise<void>;
 };
 
 export function createCeoClient(env: AppEnv, fetchImpl: FetchLike): CeoClient {
+  async function post(body: unknown): Promise<Response> {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (env.CEO_BOT_WEBHOOK_SECRET) headers.authorization = `Bearer ${env.CEO_BOT_WEBHOOK_SECRET}`;
+    return fetchImpl(env.CEO_BOT_WEBHOOK_URL || "", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+  }
+
   return {
     async notify(event) {
       if (!env.CEO_BOT_WEBHOOK_URL) return;
-      const headers: Record<string, string> = { "content-type": "application/json" };
-      if (env.CEO_BOT_WEBHOOK_SECRET) headers.authorization = `Bearer ${env.CEO_BOT_WEBHOOK_SECRET}`;
-      const response = await fetchImpl(env.CEO_BOT_WEBHOOK_URL, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(event),
-      });
+      const response = await post(event);
       if (!response.ok) {
         const detail = await response.text();
         throw new Error(`CEO bot webhook failed (${response.status}): ${detail.slice(0, 180)}`);
+      }
+    },
+    async notifyViewing(event) {
+      const room = event.roomCode || "unknown";
+      if (!env.CEO_BOT_WEBHOOK_URL) return;
+      try {
+        const response = await post(event);
+        console.log(`[viewing-webhook] room=${room} status=${response.status}`);
+        if (!response.ok) {
+          await response.text().catch(() => "");
+          throw new Error(`CEO bot webhook failed (${response.status})`);
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("CEO bot webhook failed")) throw error;
+        console.log(`[viewing-webhook] room=${room} status=error`);
+        throw new Error("CEO bot webhook failed");
       }
     },
   };

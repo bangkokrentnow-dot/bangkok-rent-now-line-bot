@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createApp } from "../src/app.js";
+import { createCeoClient } from "../src/ceo.js";
 import type { AiClient } from "../src/ai.js";
 import type { BotEngine } from "../src/engine.js";
 import { toLineMessages } from "../src/line.js";
@@ -159,6 +160,92 @@ Phone number : 0812345678`;
     assert.match(otherText, /other time/i);
     await engine.handle(inbound("u6", { text: "Sunday 14:00" }));
     assert.equal(store.alerts().some((item) => item.type === "CHANGE TIME" && item.body.includes("Sunday")), true);
+  });
+
+  it("posts a completed viewing to the CEO bot webhook", async () => {
+    const calls: { url: string; headers: HeadersInit | undefined; body: string }[] = [];
+    const logs: string[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => {
+      logs.push(args.map((item) => String(item)).join(" "));
+    };
+    const filled = `Customer details
+Customer Name : Aung Min
+Nationality : Burmese
+Age : 29
+Visa type : Work
+Gender : Male
+How many people staying : 2
+Relationship : Couple
+Do you smoke : No
+Career : Designer
+Company : Studio M
+Move in date : 1 Feb 2027
+Phone number : 0812345678`;
+    try {
+      const ceo = createCeoClient(
+        { CEO_BOT_WEBHOOK_URL: "https://ceo.example/hook", CEO_BOT_WEBHOOK_SECRET: "ceo-secret" },
+        async (url, init) => {
+          calls.push({ url: String(url), headers: init?.headers, body: String(init?.body || "") });
+          return new Response("ok", { status: 200 });
+        },
+      );
+      const { engine } = testContext({ ceo });
+      await chooseLanguage(engine, "book");
+      await engine.handle(inbound("book", { type: "postback", postbackData: "action=viewing&room=BKKN-19000" }));
+      await engine.handle(inbound("book", { text: "Saturday 11:00" }));
+      const done = await engine.handle(inbound("book", { text: filled }));
+      assert.match(textOf(done), /sent your viewing request/i);
+      assertClean(textOf(done));
+      assert.equal(JSON.stringify(done.messages).includes("0812345678"), false);
+      const post = calls.find((call) => call.url === "https://ceo.example/hook");
+      assert.ok(post);
+      assert.equal(headerValue(post.headers, "authorization"), "Bearer ceo-secret");
+      assert.equal(headerValue(post.headers, "content-type"), "application/json");
+      const body = JSON.parse(post.body) as {
+        eventType: string;
+        roomCode: string;
+        condoName: string;
+        price: number;
+        location: string;
+        preferredTime: string;
+        contractLength: string;
+        customerDetails: Record<string, string>;
+        rawDetailsReply: string;
+        lineUserId: string;
+        language: string;
+        createdAt: string;
+      };
+      assert.equal(body.eventType, "viewing_booking");
+      assert.equal(body.roomCode, "BKKN-19000");
+      assert.match(body.condoName, /Quintara/);
+      assert.equal(body.price, 19000);
+      assert.equal(body.location, "BTS Phrom Phong");
+      assert.equal(body.preferredTime, "Saturday 11:00");
+      assert.equal(body.contractLength, "");
+      assert.equal(body.customerDetails.customerName, "Aung Min");
+      assert.equal(body.customerDetails.nationality, "Burmese");
+      assert.equal(body.customerDetails.age, "29");
+      assert.equal(body.customerDetails.visaType, "Work");
+      assert.equal(body.customerDetails.gender, "Male");
+      assert.equal(body.customerDetails.peopleStaying, "2");
+      assert.equal(body.customerDetails.relationship, "Couple");
+      assert.equal(body.customerDetails.smoking, "No");
+      assert.equal(body.customerDetails.career, "Designer");
+      assert.equal(body.customerDetails.company, "Studio M");
+      assert.equal(body.customerDetails.moveInDate, "1 Feb 2027");
+      assert.equal(body.customerDetails.phoneNumber, "0812345678");
+      assert.equal(body.rawDetailsReply, filled);
+      assert.equal(body.lineUserId, "book");
+      assert.equal(body.language, "en");
+      assert.equal(body.createdAt, "2026-12-21T10:00:00.000Z");
+      assert.equal(post.body.includes("CANARY-OWNER"), false);
+      assert.equal(post.body.includes("originalLink"), false);
+      assert.equal(logs.includes("[viewing-webhook] room=BKKN-19000 status=200"), true);
+      assert.equal(logs.some((line) => line.includes("0812345678") || line.includes("Aung Min")), false);
+    } finally {
+      console.log = original;
+    }
   });
 
   it("raises a profile-missing viewing after 30 minutes and only once", async () => {

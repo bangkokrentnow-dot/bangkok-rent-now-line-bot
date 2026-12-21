@@ -341,6 +341,15 @@ describe("listing rules", () => {
     const card = toCard({ ...rooms[0], remark: ". 19,000-20,000 negotiable" });
     assert.match(card?.note || "", /^19,000-20,000 negotiable/);
     assert.equal(card?.note.startsWith("."), false);
+    const noted = toCard({ ...rooms[0], remark: "Negotiable. SIC sheet", petFriendly: false });
+    assert.match(noted?.note || "", /Negotiable/);
+    assert.equal(/sic\s*sheet/i.test(noted?.note || ""), false);
+    assert.equal(toCard({ ...rooms[0], remark: "SIC sheet" })?.note, "");
+    assert.equal(toCard({ ...rooms[0], remark: "Co-agent" })?.note, "");
+    assert.equal(toCard({ ...rooms[0], remark: "internal" })?.note, "");
+    assert.equal(toCard({ ...rooms[0], remark: "Owner" })?.note, "");
+    assert.equal(toCard({ ...rooms[0], remark: "sheet" })?.note, "");
+    assert.equal(toCard({ ...rooms[0], remark: "SIC sheet", petFriendly: true })?.note, "🐾 Pet-friendly");
   });
 
   it("narrows a zone to one station and skips the station step for a typed station", () => {

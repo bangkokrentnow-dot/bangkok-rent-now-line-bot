@@ -1012,6 +1012,7 @@ export class BotEngine {
     chat.profileAlerted = true;
     chat.flow = null;
     const room = await this.roomFor(chat);
+    await this.notifyViewingBooking(chat, room, details, text);
     messages.push(
       this.say(chat, "viewing_got", {
         condo: room ? safeCondo(room) : chat.draft.roomCode || "the room",
@@ -1075,6 +1076,28 @@ export class BotEngine {
     alert.roomCode = room?.code || chat.draft.roomCode;
     chat.openViewingAlertId = alert.id;
     return alert;
+  }
+
+  private async notifyViewingBooking(chat: ChatRecord, room: Listing | undefined, details: CustomerDetails, raw: string): Promise<void> {
+    if (!this.opts.ceo) return;
+    try {
+      await this.opts.ceo.notifyViewing({
+        eventType: "viewing_booking",
+        roomCode: room?.code || chat.draft.roomCode || "",
+        condoName: room ? safeCondo(room) : chat.draft.roomCode || "",
+        price: room?.price ?? null,
+        location: room?.location || room?.station || "",
+        preferredTime: chat.draft.times || "",
+        contractLength: chat.profile.contractLength || "",
+        customerDetails: details,
+        rawDetailsReply: raw,
+        lineUserId: chat.id,
+        language: chat.language,
+        createdAt: this.now().toISOString(),
+      });
+    } catch (error) {
+      this.rememberProblem(error);
+    }
   }
 
   private async cancelViewing(chat: ChatRecord, alerts: Alert[], messages: OutMessage[]): Promise<void> {
