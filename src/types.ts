@@ -241,6 +241,7 @@ export type AppEnv = {
   GOOGLE_SHEET_ID?: string;
   GOOGLE_SHEET_TAB?: string;
   ADMIN_TOKEN?: string;
+  REMINDER_API_SECRET?: string;
   PUBLIC_BASE_URL?: string;
   ALLOW_SAMPLE_ON_LINE?: string;
   PORT?: string;
@@ -263,6 +264,7 @@ const ENV_KEYS = [
   "GOOGLE_SHEET_ID",
   "GOOGLE_SHEET_TAB",
   "ADMIN_TOKEN",
+  "REMINDER_API_SECRET",
   "PUBLIC_BASE_URL",
   "ALLOW_SAMPLE_ON_LINE",
   "PORT",

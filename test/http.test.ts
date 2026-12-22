@@ -187,6 +187,70 @@ describe("http app", () => {
     }
   });
 
+  it("pushes a group reminder only with the reminder secret or admin token", async () => {
+    const calls: { url: string; body: string }[] = [];
+    const app = createApp({
+      env: {
+        ADMIN_TOKEN: "desk-token",
+        REMINDER_API_SECRET: "reminder-secret",
+        LINE_CHANNEL_ACCESS_TOKEN: "line-token",
+      },
+      store: createStore(null),
+      dataFile: null,
+      fetchImpl: async (input, init) => {
+        calls.push({ url: String(input), body: String(init?.body || "") });
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const { server, base } = await listen(app);
+    const post = (body: unknown, authorization?: string) =>
+      fetch(`${base}/api/admin/push-group`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(authorization ? { authorization } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    try {
+      const denied = await post({ groupId: "G-rent", text: "Rent is due" });
+      assert.equal(denied.status, 401);
+      assert.deepEqual(await denied.json(), { error: "unauthorized" });
+      const wrong = await post({ groupId: "G-rent", text: "Rent is due" }, "Bearer nope");
+      assert.equal(wrong.status, 401);
+      const status = await fetch(`${base}/api/admin/status`, {
+        headers: { authorization: "Bearer reminder-secret" },
+      });
+      assert.equal(status.status, 401);
+
+      const textOnly = await post({ groupId: "G-rent", text: "Rent is due" }, "Bearer reminder-secret");
+      assert.equal(textOnly.status, 200);
+      assert.deepEqual(await textOnly.json(), { ok: true, groupId: "G-rent", sent: 1 });
+      const withImage = await post(
+        { groupId: "G-rent", text: "Rent is due", imageUrl: "https://example.com/qr.png" },
+        "Bearer reminder-secret",
+      );
+      assert.equal(withImage.status, 200);
+      assert.deepEqual(await withImage.json(), { ok: true, groupId: "G-rent", sent: 2 });
+      const admin = await post({ groupId: "G-rent", text: "Rent is due" }, "Bearer desk-token");
+      assert.equal(admin.status, 200);
+
+      const missingGroup = await post({ text: "Rent is due" }, "Bearer reminder-secret");
+      assert.equal(missingGroup.status, 400);
+      const httpImage = await post(
+        { groupId: "G-rent", imageUrl: "http://example.com/qr.png" },
+        "Bearer reminder-secret",
+      );
+      assert.equal(httpImage.status, 400);
+      const pushes = calls.filter((call) => call.url.includes("/message/push"));
+      assert.equal(pushes.length, 3);
+      assert.match(pushes[1]?.body || "", /https:\/\/example.com\/qr.png/);
+      assert.equal(pushes.some((call) => call.body.includes("line-token")), false);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it("marks a payment slip from the desk and keeps the status", async () => {
     const calls: string[] = [];
     const app = createApp({

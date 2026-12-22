@@ -199,13 +199,19 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   app.use("/api/admin", express.json({ limit: "1mb" }));
   app.use("/api/admin", (req, res, next) => {
-    if (!env.ADMIN_TOKEN) {
+    const header = req.get("authorization") || "";
+    const pushGroup = req.method === "POST" && (req.path === "/push-group" || req.path === "/api/admin/push-group");
+    const reminderOk =
+      pushGroup && Boolean(env.REMINDER_API_SECRET) && header === `Bearer ${env.REMINDER_API_SECRET}`;
+    if (reminderOk) {
       next();
       return;
     }
-    const header = req.get("authorization") || "";
     const cookie = readCookie(req.get("cookie") || "", "brn_admin");
-    if (header === `Bearer ${env.ADMIN_TOKEN}` || safeEqual(cookie, tokenHash(env.ADMIN_TOKEN))) {
+    const adminOk = env.ADMIN_TOKEN
+      ? header === `Bearer ${env.ADMIN_TOKEN}` || safeEqual(cookie, tokenHash(env.ADMIN_TOKEN))
+      : !pushGroup;
+    if (adminOk) {
       next();
       return;
     }
@@ -382,6 +388,36 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.get("/api/admin/groups", (_req, res) => {
     res.json({ groups: store.groups() });
   });
+
+  app.post(
+    "/api/admin/push-group",
+    asyncRoute(async (req, res) => {
+      const groupId = typeof req.body?.groupId === "string" ? req.body.groupId.trim() : "";
+      const text = typeof req.body?.text === "string" ? req.body.text : "";
+      const imageUrl = typeof req.body?.imageUrl === "string" ? req.body.imageUrl.trim() : "";
+      if (!groupId || (!text.trim() && !imageUrl)) {
+        res.status(400).json({ error: "groupId and text or imageUrl are required" });
+        return;
+      }
+      if (imageUrl && !imageUrl.startsWith("https://")) {
+        res.status(400).json({ error: "imageUrl must start with https://" });
+        return;
+      }
+      if (!env.LINE_CHANNEL_ACCESS_TOKEN) {
+        res.status(503).json({ error: "LINE is not configured" });
+        return;
+      }
+      const messages: Record<string, unknown>[] = [];
+      if (text.trim()) messages.push({ type: "text", text: text.slice(0, 5000) });
+      if (imageUrl) messages.push({ type: "image", originalContentUrl: imageUrl, previewImageUrl: imageUrl });
+      try {
+        await linePush(fetchImpl, env.LINE_CHANNEL_ACCESS_TOKEN, groupId, messages);
+        res.json({ ok: true, groupId, sent: messages.length });
+      } catch (error) {
+        res.status(502).json({ ok: false, error: error instanceof Error ? error.message : "LINE push failed" });
+      }
+    }),
+  );
 
   app.post(
     "/api/admin/groups/:id/slips/:slipId",
