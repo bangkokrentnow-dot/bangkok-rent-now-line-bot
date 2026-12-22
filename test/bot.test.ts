@@ -363,6 +363,41 @@ Phone number : 0812345678`;
     assert.equal(store.groups()[0].qrImageId, null);
   });
 
+  it("saves multiline bank details and keeps the other group commands", async () => {
+    const calls: string[] = [];
+    const ceo = createCeoClient(
+      { CEO_BOT_WEBHOOK_URL: "https://ceo.example/hook", CEO_BOT_WEBHOOK_SECRET: "ceo-secret" },
+      async (_url, init) => {
+        calls.push(String(init?.body || ""));
+        return new Response("ok", { status: 200 });
+      },
+    );
+    const { engine, store } = testContext({ ceo });
+    const group = (text: string) =>
+      engine.handle({ channel: "line", sourceType: "group", sourceId: "G-bank", userId: "staff", type: "text", text });
+
+    const multiline = "#bank Bangkok bank\n005-8-199167\n-Ingyin khine";
+    const saved = await group(multiline);
+    assert.match(textOf(saved), /bank/i);
+    const record = store.groups().find((item) => item.id === "G-bank");
+    assert.equal(record?.bank, "Bangkok bank · 005-8-199167 · Ingyin khine");
+    const event = JSON.parse(calls.at(-1) || "{}") as { eventType: string; command: string; groupRecord: { bank: string | null } };
+    assert.equal(event.eventType, "tenant_group_update");
+    assert.equal(event.command, "#bank");
+    assert.equal(event.groupRecord.bank, "Bangkok bank · 005-8-199167 · Ingyin khine");
+
+    await group("#bank KBANK 123-4-56789");
+    assert.equal(store.groups().find((item) => item.id === "G-bank")?.bank, "KBANK 123-4-56789");
+    assert.match(textOf(await group("#room Ideo Mobi\n12A")), /Ideo Mobi/);
+    assert.equal(store.groups().find((item) => item.id === "G-bank")?.unit, "12A");
+    assert.match(textOf(await group("#rent 9500 due 20 pay 5 start 2026-12-20 end 2027-12-19 name Ko Aung lang mm")), /9500/);
+    assert.match(textOf(await group("#qr")), /QR/);
+    await group("#bank clear");
+    assert.equal(store.groups().find((item) => item.id === "G-bank")?.bank, null);
+    await group("#qr clear");
+    assert.equal(store.groups().find((item) => item.id === "G-bank")?.qrImageId, null);
+  });
+
   it("saves a combined rent line and keeps the single-field rent commands", async () => {
     const calls: string[] = [];
     const ceo = createCeoClient(

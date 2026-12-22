@@ -17,7 +17,7 @@ export type TenantOp =
 const RENT_KEYS = ["amount", "due", "pay", "start", "end", "name", "lang"] as const;
 
 export function parseTenantCommand(text: string): TenantOp | null {
-  const trimmed = text.trim();
+  const trimmed = flattenCommand(text);
   if (!trimmed) return null;
   const slip = trimmed.match(/^(?:✅|✔|✓)?\s*paid$/i) || trimmed.match(/^paid\s*(?:✅|✔|✓)$/i);
   if (slip || trimmed === "✅ Paid") return { op: "slip", verdict: "paid" };
@@ -48,7 +48,7 @@ export function parseTenantCommand(text: string): TenantOp | null {
 
   if (/^#bank\s+clear$/i.test(trimmed)) return { op: "bank_clear" };
   const bank = trimmed.match(/^#bank\s+(.+)$/i);
-  if (bank) return { op: "bank", value: bank[1].trim() };
+  if (bank) return { op: "bank", value: cleanBankDetails(text) };
 
   if (/^#qr\s+clear$/i.test(trimmed)) return { op: "qr_clear" };
   if (/^#qr$/i.test(trimmed)) return { op: "qr" };
@@ -58,6 +58,23 @@ export function parseTenantCommand(text: string): TenantOp | null {
   const owner = trimmed.match(/^#owner(?:\s+(.+))?$/i);
   if (owner) return { op: "owner", names: mentions(owner[1] || "") };
   return null;
+}
+
+function flattenCommand(text: string): string {
+  return text.replace(/\r\n/g, "\n").replace(/[\r\n]+/g, " ").replace(/[ \t]+/g, " ").trim();
+}
+
+function cleanBankDetails(text: string): string {
+  const lines = text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const first = (lines[0] || "").replace(/^#bank\s+/i, "").trim();
+  const parts = [first, ...lines.slice(1)]
+    .map((part) => part.replace(/^[-–—]\s*/, "").trim())
+    .filter(Boolean);
+  return parts.join(" · ");
 }
 
 function isRentKey(token: string): boolean {
