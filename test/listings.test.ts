@@ -76,6 +76,8 @@ describe("listing rules", () => {
 
   it("parses a free-text search and the sheet headers", () => {
     assert.deepEqual(parseSearch("Asoke 1BR 20k"), { area: "Asoke", budget: 20000, roomType: "1br" });
+    assert.equal(parseSearch("February 2027")?.budget, undefined);
+    assert.equal(parseSearch("move in in 2027")?.budget, undefined);
     const parsed = parseSheetValues([
       ["Code", "Condo Name", "Price", "Station", "LO", "Sqm", "Owner/Agent", "Status", "My Post Link", "Contact", "Remark", "Posted Date", "Source Key"],
       ["BKKN-1", "Quintara Phume", "19,000", "BTS Phrom Phong", "1BR 1BA", "34", "CANARY-OWNER", "Available", "https://facebook.com/p/1", "099-000-0000", "Room 12/345", "2026-12-11", "SRC-1"],

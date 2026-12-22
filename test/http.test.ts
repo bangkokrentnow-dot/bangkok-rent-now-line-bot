@@ -251,6 +251,41 @@ describe("http app", () => {
     }
   });
 
+  it("returns LINE message content only when the reminder secret or admin token is present", async () => {
+    const app = createApp({
+      env: {
+        ADMIN_TOKEN: "desk-token",
+        REMINDER_API_SECRET: "reminder-secret",
+        LINE_CHANNEL_ACCESS_TOKEN: "line-token",
+      },
+      store: createStore(null),
+      dataFile: null,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.includes("/message/msg-1/content")) {
+          assert.equal(String((init?.headers as Record<string, string>).authorization), "Bearer line-token");
+          return new Response(Buffer.from("slip-bytes"), { status: 200, headers: { "content-type": "image/jpeg" } });
+        }
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const { server, base } = await listen(app);
+    try {
+      const denied = await fetch(`${base}/api/admin/line-content/msg-1`);
+      assert.equal(denied.status, 401);
+      const status = await fetch(`${base}/api/admin/status`, { headers: { authorization: "Bearer reminder-secret" } });
+      assert.equal(status.status, 401);
+      const ok = await fetch(`${base}/api/admin/line-content/msg-1`, {
+        headers: { authorization: "Bearer reminder-secret" },
+      });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.headers.get("content-type"), "image/jpeg");
+      assert.equal(await ok.text(), "slip-bytes");
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it("marks a payment slip from the desk and keeps the status", async () => {
     const calls: string[] = [];
     const app = createApp({

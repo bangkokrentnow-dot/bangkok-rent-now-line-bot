@@ -31,9 +31,15 @@ export type ViewingBookingEvent = {
   createdAt: string;
 };
 
+export type CeoWebhookEvent = {
+  eventType: string;
+  [key: string]: unknown;
+};
+
 export type CeoClient = {
   notify(event: CeoEscalation): Promise<void>;
   notifyViewing(event: ViewingBookingEvent): Promise<void>;
+  notifyEvent(event: CeoWebhookEvent): Promise<void>;
 };
 
 export function createCeoClient(env: AppEnv, fetchImpl: FetchLike): CeoClient {
@@ -60,6 +66,14 @@ export function createCeoClient(env: AppEnv, fetchImpl: FetchLike): CeoClient {
       if (!response.ok) {
         const detail = await response.text();
         throw new Error(`CEO bot webhook failed (${response.status}): ${detail.slice(0, 180)}`);
+      }
+    },
+    async notifyEvent(event) {
+      if (!env.CEO_BOT_WEBHOOK_URL) return;
+      const response = await post(event);
+      if (!response.ok) {
+        await response.text().catch(() => "");
+        throw new Error(`CEO bot webhook failed (${response.status})`);
       }
     },
     async notifyViewing(event) {

@@ -8,6 +8,7 @@ import {
   customerVisible,
   describeQuery,
   findListing,
+  isConversationalInquiry,
   isFreeTextSearch,
   matchRoomQuery,
   mentionsPets,
@@ -363,6 +364,13 @@ export class BotEngine {
 
     const action = params.get("action") || "";
     if (action && (await this.handleAction(chat, action, params, messages, alerts))) return;
+
+    const searching = !chat.flow || chat.flow.startsWith("find_");
+    if (text && searching && isConversationalInquiry(text)) {
+      chat.flow = null;
+      await this.escalateConversation(chat, text, messages, alerts);
+      return;
+    }
 
     if (chat.flow?.startsWith("find_") && text && isFreeTextSearch(text)) {
       chat.flow = null;
@@ -1232,7 +1240,16 @@ export class BotEngine {
             slip: true,
           }, "group"),
         );
-        messages.push({ type: "text", text: t(lang, "group_slip_in") });
+        messages.push({ type: "text", text: "🙏 Thank you! We received your slip and will confirm shortly." });
+        await this.postCeoEvent({
+          eventType: "payment_slip",
+          groupId: group.id,
+          messageId: input.imageId || "",
+          senderId: input.userId || "",
+          slipId: slip.id,
+          groupRecord: group,
+          timestamp: this.now().toISOString(),
+        });
       }
       group.updatedAt = this.now().toISOString();
       this.opts.store.save();
@@ -1303,7 +1320,41 @@ export class BotEngine {
     }
     group.updatedAt = this.now().toISOString();
     this.opts.store.save();
+    const command = (input.text || "").trim().split(/\s+/)[0] || "";
+    if (/^#(?:room|rent|bank|qr|tenant|owner)$/i.test(command)) {
+      await this.postCeoEvent({
+        eventType: "tenant_group_update",
+        groupId: group.id,
+        command: command.toLowerCase(),
+        rawText: input.text || "",
+        senderId: input.userId || "",
+        groupRecord: group,
+        timestamp: this.now().toISOString(),
+      });
+    }
     return { messages, alerts, chat: null, demo: false };
+  }
+
+  private async postCeoEvent(event: { eventType: string; [key: string]: unknown }): Promise<void> {
+    if (!this.opts.ceo) return;
+    try {
+      await this.opts.ceo.notifyEvent(event);
+    } catch (error) {
+      this.rememberProblem(error);
+    }
+  }
+
+  private async escalateConversation(chat: ChatRecord, text: string, messages: OutMessage[], alerts: Alert[]): Promise<void> {
+    alerts.push(await this.makeAlert(chat, "CONTACT", "Customer message", text, { need: text, escalate: true }));
+    messages.push(this.say(chat, "team_check"));
+    await this.postCeoEvent({
+      eventType: "ai_escalation",
+      customerId: chat.id,
+      customerName: chat.profile.customerName || "",
+      language: chat.language,
+      message: text,
+      timestamp: this.now().toISOString(),
+    });
   }
 
   private async roomFor(chat: ChatRecord): Promise<Listing | undefined> {

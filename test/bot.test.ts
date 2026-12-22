@@ -363,6 +363,75 @@ Phone number : 0812345678`;
     assert.equal(store.groups()[0].qrImageId, null);
   });
 
+  it("thanks the group for a slip and posts tenant webhooks", async () => {
+    const calls: { body: string; headers: HeadersInit | undefined }[] = [];
+    const ceo = createCeoClient(
+      { CEO_BOT_WEBHOOK_URL: "https://ceo.example/hook", CEO_BOT_WEBHOOK_SECRET: "ceo-secret" },
+      async (_url, init) => {
+        calls.push({ body: String(init?.body || ""), headers: init?.headers });
+        return new Response("ok", { status: 200 });
+      },
+    );
+    const { engine } = testContext({ ceo });
+    const group = (text: string) =>
+      engine.handle({ channel: "line", sourceType: "group", sourceId: "G-slip", userId: "U-slip", type: "text", text });
+    await group("#room Ideo Mobi 12A");
+    await group("#rent amount 15000");
+    await group("#bank KBANK 123");
+    const updates = calls.map((call) => JSON.parse(call.body) as { eventType: string; command?: string; groupId?: string });
+    assert.deepEqual(
+      updates.map((item) => item.command),
+      ["#room", "#rent", "#bank"],
+    );
+    assert.equal(updates.every((item) => item.eventType === "tenant_group_update" && item.groupId === "G-slip"), true);
+    const slip = await engine.handle({
+      channel: "line",
+      sourceType: "group",
+      sourceId: "G-slip",
+      userId: "U-slip",
+      type: "image",
+      imageId: "msg-slip-1",
+    });
+    assert.equal(textOf(slip), "🙏 Thank you! We received your slip and will confirm shortly.");
+    assert.equal(/paid|not a slip/i.test(textOf(slip)), false);
+    const payment = JSON.parse(calls.at(-1)?.body || "{}") as {
+      eventType: string;
+      groupId: string;
+      messageId: string;
+      senderId: string;
+      slipId: string;
+    };
+    assert.equal(payment.eventType, "payment_slip");
+    assert.equal(payment.groupId, "G-slip");
+    assert.equal(payment.messageId, "msg-slip-1");
+    assert.equal(payment.senderId, "U-slip");
+    assert.ok(payment.slipId);
+    assertBrnSignature(calls.at(-1)?.headers, calls.at(-1)?.body || "", "ceo-secret");
+  });
+
+  it("escalates a negotiation question instead of reading a year as a budget", async () => {
+    const calls: string[] = [];
+    const ceo = createCeoClient(
+      { CEO_BOT_WEBHOOK_URL: "https://ceo.example/hook", CEO_BOT_WEBHOOK_SECRET: "ceo-secret" },
+      async (_url, init) => {
+        calls.push(String(init?.body || ""));
+        return new Response("ok", { status: 200 });
+      },
+    );
+    const { engine } = testContext({ ceo });
+    await chooseLanguage(engine, "talk");
+    const question = "I'm interested in your room. Would it be possible to negotiate the rent? I'm ready to move in in February 2027";
+    const reply = await engine.handle(inbound("talk", { text: question }));
+    const text = textOf(reply);
+    assert.match(text, /team will check and get back to you shortly/i);
+    assert.equal(text.includes(question), false);
+    assert.equal(text.includes("2,027"), false);
+    assert.equal(/฿\s*2,?027/.test(text), false);
+    const event = JSON.parse(calls.at(-1) || "{}") as { eventType: string; message: string };
+    assert.equal(event.eventType, "ai_escalation");
+    assert.equal(event.message, question);
+  });
+
   it("answers from the room list and escalates owner questions", async () => {
     let prompted = "";
     const ai: AiClient = {

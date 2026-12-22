@@ -201,8 +201,11 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.use("/api/admin", (req, res, next) => {
     const header = req.get("authorization") || "";
     const pushGroup = req.method === "POST" && (req.path === "/push-group" || req.path === "/api/admin/push-group");
+    const lineContent =
+      req.method === "GET" && (req.path.startsWith("/line-content/") || req.path.startsWith("/api/admin/line-content/"));
+    const reminderRoute = pushGroup || lineContent;
     const reminderOk =
-      pushGroup && Boolean(env.REMINDER_API_SECRET) && header === `Bearer ${env.REMINDER_API_SECRET}`;
+      reminderRoute && Boolean(env.REMINDER_API_SECRET) && header === `Bearer ${env.REMINDER_API_SECRET}`;
     if (reminderOk) {
       next();
       return;
@@ -210,7 +213,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     const cookie = readCookie(req.get("cookie") || "", "brn_admin");
     const adminOk = env.ADMIN_TOKEN
       ? header === `Bearer ${env.ADMIN_TOKEN}` || safeEqual(cookie, tokenHash(env.ADMIN_TOKEN))
-      : !pushGroup;
+      : !reminderRoute;
     if (adminOk) {
       next();
       return;
@@ -388,6 +391,37 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.get("/api/admin/groups", (_req, res) => {
     res.json({ groups: store.groups() });
   });
+
+  app.get(
+    "/api/admin/line-content/:messageId",
+    asyncRoute(async (req, res) => {
+      const messageId = String(req.params.messageId || "").trim();
+      if (!messageId) {
+        res.status(400).json({ error: "messageId is required" });
+        return;
+      }
+      if (!env.LINE_CHANNEL_ACCESS_TOKEN) {
+        res.status(503).json({ error: "LINE is not configured" });
+        return;
+      }
+      try {
+        const upstream = await fetchImpl(
+          `https://api-data.line.me/v2/bot/message/${encodeURIComponent(messageId)}/content`,
+          { headers: { authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}` } },
+        );
+        if (!upstream.ok) {
+          res.status(502).json({ ok: false, error: `LINE content failed (${upstream.status})` });
+          return;
+        }
+        const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+        const bytes = Buffer.from(await upstream.arrayBuffer());
+        res.setHeader("content-type", contentType);
+        res.status(200).send(bytes);
+      } catch (error) {
+        res.status(502).json({ ok: false, error: error instanceof Error ? error.message : "LINE content failed" });
+      }
+    }),
+  );
 
   app.post(
     "/api/admin/push-group",

@@ -170,16 +170,35 @@ export function norm(value: string): string {
     .trim();
 }
 
+const CALENDAR_YEAR = /^(?:202[4-9]|203[0-5])$/;
+const MONTH_BEFORE_YEAR =
+  /(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\s+$/i;
+const BUDGET_CUE = /(?:฿|thb|baht|budget|under|max|บาท|งบ|ဘတ်)/i;
+
+function calendarYearRejected(text: string, index: number, token: string, value: number): boolean {
+  if (!CALENDAR_YEAR.test(String(value))) return false;
+  const before = text.slice(0, index);
+  if (MONTH_BEFORE_YEAR.test(before) || /\bin\s+$/i.test(before)) return true;
+  const around = text.slice(Math.max(0, index - 16), index + token.length + 16);
+  return !BUDGET_CUE.test(around);
+}
+
 export function parsePrice(raw: string): number | null {
   const text = raw.trim().toLowerCase();
   if (!text) return null;
   const k = text.match(/(\d+(?:\.\d+)?)\s*k\b/);
   if (k) return Math.round(parseFloat(k[1]) * 1000);
   const withComma = text.match(/(\d{1,3}(?:,\d{3})+)/);
-  if (withComma) return parseInt(withComma[1].replace(/,/g, ""), 10);
-  const digits = text.match(/(\d{4,7})/);
-  if (!digits) return null;
-  return parseInt(digits[1], 10);
+  if (withComma && withComma.index != null) {
+    const value = parseInt(withComma[1].replace(/,/g, ""), 10);
+    if (!calendarYearRejected(text, withComma.index, withComma[1], value)) return value;
+  }
+  for (const match of text.matchAll(/(\d{4,7})/g)) {
+    const value = parseInt(match[1], 10);
+    if (calendarYearRejected(text, match.index || 0, match[1], value)) continue;
+    return value;
+  }
+  return null;
 }
 
 export function roomTypeOf(layout: string): RoomType {
@@ -715,10 +734,11 @@ export function parseSearch(text: string): SearchQuery | null {
     budget = Math.round(parseFloat(k[1]) * 1000);
     working = working.replace(k[0], " ");
   } else {
-    const n = working.match(/(?:฿|thb)?\s*(\d{1,3}(?:,\d{3})+|\d{4,7})\b/i);
-    if (n) {
-      budget = parseInt(n[1].replace(/,/g, ""), 10);
-      working = working.replace(n[0], " ");
+    const parsedBudget = parsePrice(working);
+    if (parsedBudget != null) {
+      budget = parsedBudget;
+      const token = working.match(/(?:฿|thb)?\s*(?:\d{1,3}(?:,\d{3})+|\d{4,7})\b/i);
+      if (token) working = working.replace(token[0], " ");
     }
   }
 
@@ -755,6 +775,33 @@ const PET_QUERY = /(?:^|[^\p{L}\p{N}])(?:pets?|pet[\s-]*friendly|dogs?|cats?)(?=
 
 export function mentionsPets(text: string): boolean {
   return PET_QUERY.test(text.trim());
+}
+
+const CONVERSATION =
+  /\b(?:negotiate|discount|possible|move[\s-]*in|interested in (?:your|the|this) room)\b/i;
+const PHOTO_REF = /\b(?:screenshot|photo|picture)\b|ภาพ|รูป|ဓာတ်ပုံ/i;
+
+/** Long customer questions that should go to the team instead of a room search. */
+export function isConversationalInquiry(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || menuLike(trimmed)) return false;
+  if (CONVERSATION.test(trimmed)) return true;
+  if (PHOTO_REF.test(trimmed) && !mentionsKnownPlace(trimmed)) return true;
+  return false;
+}
+
+function menuLike(text: string): boolean {
+  return /^(?:find(?:\s+a)?\s+rooms?|fine\s+rooms?|search\s+rooms?|room)$/i.test(text);
+}
+
+function mentionsKnownPlace(text: string): boolean {
+  const area = norm(text);
+  if (!area) return false;
+  if (isBroadZone(text)) return true;
+  for (const group of PLACE_ALIASES) {
+    if (group.some((alias) => alias.length >= 3 && area.includes(alias))) return true;
+  }
+  return false;
 }
 
 export function isFreeTextSearch(text: string): boolean {
