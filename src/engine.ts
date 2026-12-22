@@ -1269,6 +1269,19 @@ export class BotEngine {
       }
     } else if (op.op === "rent_show") {
       messages.push({ type: "text", text: t(lang, "group_rent_show", { summary: rentSummary(group) }) });
+    } else if (op.op === "rent_set") {
+      for (const key of ["amount", "due", "pay", "start", "end", "name", "lang"] as const) {
+        const raw = op.fields[key];
+        if (!raw) continue;
+        if (key === "lang") {
+          const next = langFromRent(raw);
+          if (next) group.rent.lang = next;
+          continue;
+        }
+        group.rent[key] = normalizeRentValue(key, raw);
+      }
+      const replyLang = group.rent.lang || lang;
+      messages.push({ type: "text", text: t(replyLang, "group_rent_show", { summary: rentSummary(group) }) });
     } else if (op.op === "rent") {
       if (op.key === "lang") {
         const next = langFromRent(op.value);

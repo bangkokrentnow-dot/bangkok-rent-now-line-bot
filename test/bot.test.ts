@@ -363,6 +363,61 @@ Phone number : 0812345678`;
     assert.equal(store.groups()[0].qrImageId, null);
   });
 
+  it("saves a combined rent line and keeps the single-field rent commands", async () => {
+    const calls: string[] = [];
+    const ceo = createCeoClient(
+      { CEO_BOT_WEBHOOK_URL: "https://ceo.example/hook", CEO_BOT_WEBHOOK_SECRET: "ceo-secret" },
+      async (_url, init) => {
+        calls.push(String(init?.body || ""));
+        return new Response("ok", { status: 200 });
+      },
+    );
+    const { engine, store } = testContext({ ceo });
+    const group = (text: string) =>
+      engine.handle({ channel: "line", sourceType: "group", sourceId: "G-rent", userId: "staff", type: "text", text });
+
+    const full = await group("#rent 9500 due 20 pay 5 start 2026-12-20 end 2027-12-19 name Ko Aung lang mm");
+    const saved = store.groups().find((item) => item.id === "G-rent");
+    assert.equal(saved?.rent.amount, "9500");
+    assert.equal(saved?.rent.due, "20");
+    assert.equal(saved?.rent.pay, "5");
+    assert.equal(saved?.rent.start, "2026-12-20");
+    assert.equal(saved?.rent.end, "2027-12-19");
+    assert.equal(saved?.rent.name, "Ko Aung");
+    assert.equal(saved?.rent.lang, "my");
+    assert.equal(full.messages.length, 1);
+    assert.match(textOf(full), /9500/);
+    assert.match(textOf(full), /Ko Aung/);
+    assert.match(textOf(full), /2026-12-20/);
+    const event = JSON.parse(calls.at(-1) || "{}") as {
+      eventType: string;
+      command: string;
+      groupRecord: { rent: { amount?: string; due?: string; name?: string; lang?: string } };
+    };
+    assert.equal(event.eventType, "tenant_group_update");
+    assert.equal(event.command, "#rent");
+    assert.equal(event.groupRecord.rent.amount, "9500");
+    assert.equal(event.groupRecord.rent.due, "20");
+    assert.equal(event.groupRecord.rent.name, "Ko Aung");
+    assert.equal(event.groupRecord.rent.lang, "my");
+
+    await group("#rent 9,500 baht due 20");
+    assert.equal(store.groups().find((item) => item.id === "G-rent")?.rent.amount, "9500");
+    await group("#rent due 21 pay 6");
+    const partial = store.groups().find((item) => item.id === "G-rent");
+    assert.equal(partial?.rent.due, "21");
+    assert.equal(partial?.rent.pay, "6");
+    assert.equal(partial?.rent.name, "Ko Aung");
+
+    assert.match(textOf(await group("#rent amount 9500")), /9500/);
+    assert.match(textOf(await group("#rent due 20")), /20/);
+    assert.match(textOf(await group("#rent lang mm")), /lang/i);
+    assert.equal(store.groups().find((item) => item.id === "G-rent")?.rent.lang, "my");
+    const summary = await group("#rent");
+    assert.match(textOf(summary), /9500/);
+    assert.match(textOf(summary), /Ko Aung/);
+  });
+
   it("thanks the group for a slip and posts tenant webhooks", async () => {
     const calls: { body: string; headers: HeadersInit | undefined }[] = [];
     const ceo = createCeoClient(

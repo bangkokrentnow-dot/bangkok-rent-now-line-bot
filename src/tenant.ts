@@ -4,6 +4,7 @@ import { parsePrice } from "./listings/search.js";
 export type TenantOp =
   | { op: "room"; condo: string; unit: string }
   | { op: "rent"; key: "amount" | "due" | "pay" | "start" | "end" | "name" | "lang"; value: string }
+  | { op: "rent_set"; fields: Partial<Record<"amount" | "due" | "pay" | "start" | "end" | "name" | "lang", string>> }
   | { op: "rent_show" }
   | { op: "bank"; value: string }
   | { op: "bank_clear" }
@@ -39,8 +40,11 @@ export function parseTenantCommand(text: string): TenantOp | null {
   const rent = trimmed.match(/^#rent\s+(amount|due|pay|start|end|name|lang)\s+(.+)$/i);
   if (rent) {
     const key = rent[1].toLowerCase() as (typeof RENT_KEYS)[number];
-    return { op: "rent", key, value: rent[2].trim() };
+    const value = rent[2].trim();
+    if (!value.split(/\s+/).some((token) => isRentKey(token))) return { op: "rent", key, value };
   }
+  const combined = trimmed.match(/^#rent\s+(.+)$/i);
+  if (combined) return parseCombinedRent(combined[1]);
 
   if (/^#bank\s+clear$/i.test(trimmed)) return { op: "bank_clear" };
   const bank = trimmed.match(/^#bank\s+(.+)$/i);
@@ -54,6 +58,44 @@ export function parseTenantCommand(text: string): TenantOp | null {
   const owner = trimmed.match(/^#owner(?:\s+(.+))?$/i);
   if (owner) return { op: "owner", names: mentions(owner[1] || "") };
   return null;
+}
+
+function isRentKey(token: string): boolean {
+  return (RENT_KEYS as readonly string[]).includes(token.toLowerCase());
+}
+
+function parseCombinedRent(rest: string): TenantOp | null {
+  const tokens = rest.trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return { op: "rent_show" };
+  const fields: Partial<Record<(typeof RENT_KEYS)[number], string>> = {};
+  let index = 0;
+  if (!isRentKey(tokens[0]) && /^\d/.test(tokens[0].replace(/,/g, ""))) {
+    const amount: string[] = [];
+    while (index < tokens.length && !isRentKey(tokens[index])) {
+      amount.push(tokens[index]);
+      index += 1;
+    }
+    fields.amount = amount.join(" ");
+  }
+  while (index < tokens.length) {
+    const key = tokens[index].toLowerCase() as (typeof RENT_KEYS)[number];
+    if (!isRentKey(key)) return null;
+    index += 1;
+    const parts: string[] = [];
+    if (key === "name" || key === "amount") {
+      while (index < tokens.length && !isRentKey(tokens[index])) {
+        parts.push(tokens[index]);
+        index += 1;
+      }
+    } else if (index < tokens.length && !isRentKey(tokens[index])) {
+      parts.push(tokens[index]);
+      index += 1;
+    }
+    if (!parts.length) return null;
+    fields[key] = parts.join(" ");
+  }
+  if (!Object.keys(fields).length) return null;
+  return { op: "rent_set", fields };
 }
 
 function mentions(text: string): string[] {
